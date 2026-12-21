@@ -391,7 +391,7 @@ it('миграция v15: сейв без саги грузится, верси�
   delete (g as { saga?: unknown }).saga;
   const m = migrateSave(g);
   expect(m.saveVersion).toBe(SAVE_VERSION);
-  expect(SAVE_VERSION).toBe(23); // v23: PLAN-54 комбо команды; v22: PLAN-53 иерархия (bossId, seats); v21: PLAN-52 M2b телевидение; v20: PLAN-52 M2 линии мерча и паки карточек; v19: PLAN-52 M1 франшизы; v18: финал партии и письмо двадцатилетия (аудит-51 05-P2-6); v17: бустеры-заряды; v16: PLAN-49 Э3 (числа саги)
+  expect(SAVE_VERSION).toBe(24); // v24: аудит — очередь отложенных событий (eventQueue); v23: PLAN-54 комбо команды; v22: PLAN-53 иерархия (bossId, seats); v21: PLAN-52 M2b телевидение; v20: PLAN-52 M2 линии мерча и паки карточек; v19: PLAN-52 M1 франшизы; v18: финал партии и письмо двадцатилетия (аудит-51 05-P2-6); v17: бустеры-заряды; v16: PLAN-49 Э3 (числа саги)
   expect(m.saga).toBeUndefined();
 });
 
@@ -504,4 +504,81 @@ it('S3: подводка «откуда слух» разносится по в�
   // в самом узле слот стоит вместо безусловной фразы
   expect(String(S3.text[1])).toContain('{s3leak}');
   expect(String(S3.text[1])).not.toContain('Слух о вашей находке разносится');
+});
+
+it('аудит (05-P2-2/3): флаги саги находят отдачу, «Отказаться» ведёт в свою ветку, шкалы culture/biz и артефакты читаются', () => {
+  const g = withRelease();
+  tickSaga(g);
+  // шкалы КУЛЬТУРА и БИЗНЕС
+  g.saga!.scales.culture = 1;
+  g.saga!.scales.biz = 0;
+  expect(sagaCondOk(g, { cultureMin: 2 })).toBe(false);
+  expect(sagaCondOk(g, { cultureMax: 1 })).toBe(true);
+  expect(sagaCondOk(g, { bizMin: 1 })).toBe(false);
+  expect(sagaCondOk(g, { bizMax: 0 })).toBe(true);
+  g.saga!.scales.culture = 3;
+  g.saga!.scales.biz = 2;
+  expect(sagaCondOk(g, { cultureMin: 2 })).toBe(true);
+  expect(sagaCondOk(g, { cultureMax: 1 })).toBe(false);
+  expect(sagaCondOk(g, { bizMin: 2 })).toBe(true);
+  expect(sagaCondOk(g, { bizMax: 1 })).toBe(false);
+  // артефакты: есть хотя бы один / есть все
+  g.saga!.artifacts = [];
+  expect(sagaCondOk(g, { artifactsAny: ['флаер + коробка', 'лот №23'] })).toBe(false);
+  expect(sagaCondOk(g, { artifactsAll: ['флаер + коробка'] })).toBe(false);
+  g.saga!.artifacts = ['лот №23'];
+  expect(sagaCondOk(g, { artifactsAny: ['флаер + коробка', 'лот №23'] })).toBe(true);
+  expect(sagaCondOk(g, { artifactsAll: ['лот №23', 'настоящий картридж'] })).toBe(false);
+  // «Отказаться» от коробки (S13#4) — отдельный мост S13c, а не прямая дорога в S14 без выборов
+  const decline = SAGA_NODES['S13']!.choices[4]!;
+  expect(decline.label).toBe('Отказаться');
+  expect(decline.to).toBe('S13c');
+  expect(SAGA_NODES['S13c']!.choices.length).toBeGreaterThan(0);
+  expect(SAGA_NODES['S13c']!.choices.every((c) => c.to === 'S14')).toBe(true);
+});
+
+it('аудит (05-P2-2): у каждого флага и артефакта саги есть потребитель (условие или движок)', () => {
+  const produced = new Map<string, string[]>();
+  const read = new Set<string>();
+  const readArt = new Set<string>();
+  const prod = (k: string, id: string) => {
+    if (!produced.has(k)) produced.set(k, []);
+    produced.get(k)!.push(id);
+  };
+  const scanCond = (c?: Parameters<typeof sagaCondOk>[1]) => {
+    if (!c) return;
+    if (c.flag) read.add(c.flag);
+    if (c.notFlag) read.add(c.notFlag);
+    for (const f of [...(c.notFlags ?? []), ...(c.flagsAll ?? []), ...(c.flagsAny ?? []), ...(c.flagsCount?.any ?? [])]) read.add(f);
+    for (const a of [...(c.artifactsAny ?? []), ...(c.artifactsAll ?? [])]) readArt.add(a);
+  };
+  const scanEff = (arr: { k: string; name?: string; cond?: Parameters<typeof sagaCondOk>[1]; effects?: unknown }[] | undefined, id: string) => {
+    for (const e of arr ?? []) {
+      if (e.k === 'flag' && e.name) prod(e.name, id);
+      if (e.k === 'artifact' && e.name) prod('ART:' + e.name, id);
+      if (e.k === 'when') {
+        scanCond(e.cond);
+        scanEff(e.effects as typeof arr, id);
+      }
+    }
+  };
+  for (const [id, n] of Object.entries(SAGA_NODES)) {
+    scanEff(n.onEnter, id);
+    for (const ins of n.inserts ?? []) {
+      if ('when' in ins) scanCond(ins.when);
+      if ('effects' in ins) scanEff(ins.effects, id);
+    }
+    for (const c of n.choices ?? []) {
+      scanCond(c.cond);
+      scanEff(c.effects, id);
+    }
+    for (const arr of Object.values(n.slots ?? {})) for (const v of arr) scanCond(v.when);
+  }
+  // «ремейк» читает движок (sagaEpilogFor), «без партнёра» ставит движок (staff.ts) — не контент
+  const ENGINE_READ = new Set(['ремейк']);
+  const dead = [...produced.keys()].filter((k) => {
+    if (k.startsWith('ART:')) return !readArt.has(k.slice(4));
+    return !read.has(k) && !ENGINE_READ.has(k);
+  });
+  expect(dead, 'мёртвые флаги/артефакты саги').toEqual([]);
 });

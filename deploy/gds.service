@@ -12,6 +12,8 @@ EnvironmentFile=/srv/gds/shared/.env
 ExecStart=/usr/bin/pnpm server
 Restart=always
 RestartSec=3
+# аудит (деплой): потолок памяти — утечка/утечка в LLM-кэше не должна валить весь VDS
+MemoryMax=1G
 StandardOutput=journal
 StandardError=journal
 # минимум прав: сервису нечего делать вне своего каталога (sandbox — аудит-51 02-P2-7)

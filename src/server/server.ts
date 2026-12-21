@@ -45,6 +45,29 @@ app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN'); // мини-игра живёт в iframe того же origin
   res.setHeader('Referrer-Policy', 'same-origin');
+  // аудит (деплой CSP): строгий CSP для SPA. Скрипты — только свои (сборка Vite без inline/eval);
+  // стили и инлайн-атрибуты style — 'unsafe-inline' (React style + webamp); картинки/медиа —
+  // свои, data: и blob: (обложки/скины/треки webamp); connect — свой origin + WebSocket;
+  // iframe — только свой origin (песочница /lab). Песочница отдаётся nginx отдельно и этот
+  // заголовок не наследует (CSP родителя на вложенный документ не распространяется).
+  res.setHeader(
+    'Content-Security-Policy',
+    [
+      "default-src 'self'",
+      "script-src 'self'",
+      "style-src 'self' 'unsafe-inline'",
+      "img-src 'self' data: blob:",
+      "media-src 'self' blob:",
+      "font-src 'self' data:",
+      "connect-src 'self' ws: wss:",
+      "frame-src 'self'",
+      "worker-src 'self' blob:",
+      "object-src 'none'",
+      "base-uri 'self'",
+      "frame-ancestors 'self'",
+      "form-action 'self'",
+    ].join('; '),
+  );
   // аудит-51 02-P3-7: не читаем сырой X-Forwarded-Proto — его учитывает express (trust proxy 'loopback')
   const proto = req.protocol;
   if (proto === 'https') res.setHeader('Strict-Transport-Security', 'max-age=31536000');

@@ -5,6 +5,7 @@ import { log } from '../log';
 import type { Rng } from '../rng';
 import type { ActionResult, GamedexOption, GameState } from '../types';
 import { dateToDay, EVENT_CONSOLE_REQ } from '../../shared/consoles';
+import { dropQueuedEvents, pushEvent } from '../events';
 
 // дневные продажи выпущенных игр
 export function dailySales(state: GameState): void {
@@ -93,13 +94,12 @@ function unlockEventConsole(state: GameState, id: string, req: { grand: number; 
   const c = CONSOLES.find((x) => x.id === id);
   cs.availableAtWeek = state.week;
   log(state, `🔓 Консоль «${c?.name ?? id}» доступна для лицензирования${c ? ` (${Math.round(c.licenseCost)}K)` : ''}!`);
-  if (!state.pendingEvent) {
-    state.pendingEvent = {
-      type: 'info',
-      title: 'Новая консоль!',
-      text: `🏭 Нам предложили выпуск консоли «${c?.name ?? id}»${c ? ` — лицензия ${Math.round(c.licenseCost)}K` : ''}!\nСтоит взять: новая платформа = новый рынок.`,
-    };
-  }
+  // аудит: попап об анлоке не теряется, если сцена занята — встаёт в очередь
+  pushEvent(state, {
+    type: 'info',
+    title: 'Новая консоль!',
+    text: `🏭 Нам предложили выпуск консоли «${c?.name ?? id}»${c ? ` — лицензия ${Math.round(c.licenseCost)}K` : ''}!\nСтоит взять: новая платформа = новый рынок.`,
+  });
 }
 
 // жизненный цикл консолей: появление, снятие (с предупреждением за 21 день)
@@ -202,14 +202,14 @@ export function tickGamedex(state: GameState): void {
   if (state.officeLevel < 2) return;
   if (w === CONFIG.GAMEDEX_DAY - 1 && !state.gamedexHere) {
     state.gamedexHere = true;
-    if (!state.pendingEvent) {
-      state.pendingEvent = { type: 'gamedex', year: state.year };
-      log(state, '🎪 Gamedex открылась! Выберите стенд — известность поможет следующей игре');
-    }
+    // аудит: попап выставки не теряется на занятой сцене — встаёт в очередь
+    pushEvent(state, { type: 'gamedex', year: state.year });
+    log(state, '🎪 Gamedex открылась! Выберите стенд — известность поможет следующей игре');
   }
   if (w === CONFIG.GAMEDEX_DAY_END - 1 && state.gamedexHere) {
     state.gamedexHere = false;
     if (state.pendingEvent?.type === 'gamedex') state.pendingEvent = null; // авто-пропуск
+    dropQueuedEvents(state, (ev) => ev.type === 'gamedex'); // и отложенную тоже
     log(state, '🎪 Gamedex уехала. До следующего июля');
   }
 }

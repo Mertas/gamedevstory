@@ -18,7 +18,7 @@ import {
 import { assignBoss, buySeat } from './systems/hierarchy';
 import {
   applyCareerManual, buyAd, buyBooster, buyCareerManual, buyDeadBull, dismissSalesman,
-  levelUpStaff, startOwnConsole, takeContract, tickContracts, tickOwnConsole,
+  cancelContract, levelUpStaff, startOwnConsole, takeContract, tickContracts, tickOwnConsole,
   tickSalesman, trainStaff, trainToMax, applyBooster,
 } from './systems/progression';
 import type { CareerId } from './data/schema';
@@ -30,6 +30,7 @@ import { tickFanLetters } from './systems/mail';
 import { resolveStory, tickStory } from './systems/story';
 import { resolveSaga, tickSaga } from './systems/saga';
 import { resolveFinale, tickFinale } from './systems/finale';
+import { flushEventQueue } from './events';
 import { ackCardPack, openCardPack, tickFranchises, tickMerch, toggleMerch } from './systems/franchise';
 import { acceptTvOffer, declineTvOffer, deferTvOffer, resolveTvResult, tickTv } from './systems/tv';
 import type { HeroSetup } from '../shared/hero';
@@ -82,6 +83,7 @@ export function newGame(seed = 1, opts: NewGameOptions = {}): GameState {
     emergencyFundUsed: false,
     bankrupt: false,
     pendingEvent: null,
+    eventQueue: [],
     story: { arcs: {}, flags: { nextQuestWeek: 25 } },
     lastPopup: null,
     log: [],
@@ -239,6 +241,7 @@ export function releaseAction(state: GameState, name?: string) {
   const rng = rngFromState(state.rngState, state.seed);
   const res = releaseGame(state, rng, name);
   state.rngState = rng.state;
+  if (res.ok) flushEventQueue(state); // аудит: сцена освободилась — показать отложенное
   return res;
 }
 
@@ -246,11 +249,13 @@ export function resolveBoostAction(state: GameState, accept: boolean, amount?: n
   const rng = rngFromState(state.rngState, state.seed);
   const res = resolveBoost(state, rng, accept, amount);
   state.rngState = rng.state;
+  if (res.ok) flushEventQueue(state); // аудит: следующее отложенное событие — сразу
   return res;
 }
 
 export function dismissSalesmanAction(state: GameState) {
   dismissSalesman(state);
+  flushEventQueue(state);
 }
 
 // закрыть любой информационный попап (результат буста/происшествие/продавец/оценки) — время продолжит идти
@@ -263,6 +268,8 @@ export function resolveEventAction(state: GameState) {
     state.lastPopup = null;
     state.pendingEvent = { type: 'info', title: p.title, text: p.text };
   }
+  // аудит: сцена освободилась — показать следующее отложенное событие (одно за раз)
+  flushEventQueue(state);
 }
 
 // PLAN-39: результат мини-игры из врезки (0–100 %) — эффект PR + строка в журнал.
@@ -273,6 +280,7 @@ export function resolveMinigameAction(state: GameState, pct: number, closed = fa
   const p = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
   const { pr, note } = closed ? minigameClosedOutcome() : minigameOutcome(p);
   state.pendingEvent = null;
+  flushEventQueue(state);
   if (pr > 0) state.research += pr;
   else if (pr < 0) state.research = Math.max(0, state.research + pr);
   log(state, closed
@@ -287,6 +295,7 @@ export function skipMinigame(state: GameState, why: string): void {
   if (ev?.type !== 'minigame') return;
   state.pendingEvent = null;
   log(state, `🎮 Мини-игра «${minigameTitle(ev.gameId)}» пропущена (${why})`);
+  flushEventQueue(state);
 }
 
 // ---- M3: персонал ----
@@ -361,6 +370,10 @@ export function takeContractAction(state: GameState, contractId: number, staffId
   return res;
 }
 
+export function cancelContractAction(state: GameState, contractId: number) {
+  return cancelContract(state, contractId);
+}
+
 export function startOwnConsoleAction(
   state: GameState, name: string, type: 'console' | 'portable', cpu: string, media: string,
 ) {
@@ -391,22 +404,26 @@ export function acceptTvAction(state: GameState) {
   const rng = rngFromState(state.rngState, state.seed);
   const res = acceptTvOffer(state, rng);
   state.rngState = rng.state;
+  if (res.ok) flushEventQueue(state);
   return res;
 }
 
 // PLAN-52 M2b: отложить/отклонить предложение канала и закрыть итоги сезона
 export function declineTvAction(state: GameState) {
   declineTvOffer(state);
+  flushEventQueue(state);
   return { ok: true };
 }
 
 export function deferTvAction(state: GameState) {
   deferTvOffer(state);
+  flushEventQueue(state);
   return { ok: true };
 }
 
 export function closeTvResultAction(state: GameState) {
   resolveTvResult(state);
+  flushEventQueue(state);
   return { ok: true };
 }
 
@@ -415,6 +432,7 @@ export function resolveGamedexAction(state: GameState, option: GamedexOption) {
   const rng = rngFromState(state.rngState, state.seed);
   const res = resolveGamedex(state, option, rng);
   state.rngState = rng.state;
+  if (res.ok) flushEventQueue(state);
   return res;
 }
 
@@ -423,17 +441,22 @@ export function resolveStoryAction(state: GameState, option: string): ActionResu
   const rng = rngFromState(state.rngState, state.seed);
   const res = resolveStory(state, option, rng);
   state.rngState = rng.state;
+  if (res.ok) flushEventQueue(state);
   return res;
 }
 
 // PLAN-49: сага «Синяя Комета» — выбор игрока в главе (срезу rng не нужен)
 export function resolveSagaAction(state: GameState, option: string): ActionResult {
-  return resolveSaga(state, option);
+  const res = resolveSaga(state, option);
+  if (res.ok) flushEventQueue(state);
+  return res;
 }
 
 /** аудит-51 05-P2-6: «Играть дальше» на экране итогов — закрыть попап, остаться в партии. */
 export function resolveFinaleAction(state: GameState): ActionResult {
-  return resolveFinale(state);
+  const res = resolveFinale(state);
+  if (res.ok) flushEventQueue(state);
+  return res;
 }
 
 /** аудит-51 P1-11: приветствие новой партии просмотрено (undefined у старых сейвов не трогаем). */
@@ -487,7 +510,12 @@ export function tick(state: GameState): void {
   tickSaga(state); // PLAN-49: сага «Синяя Комета» — старт/восстановление попапа главы
   tickFinale(state); // аудит-51 05-P2-6: финал партии — итог после истории, дальше свободная игра
 
+  // аудит: сцена свободна — поднять первое отложенное событие (остальные ждут своей очереди)
+  flushEventQueue(state);
+
   // 6. конец недели
+  // аудит: страховка от отрицательных/NaN фанатов (тиры саги, штрафы арок, купоны и т.п.)
+  state.fans = Math.max(0, Number.isFinite(state.fans) ? state.fans : 0);
   state.rngState = rng.state;
   state.week += 1;
   state.year = Math.floor((state.week - 1) / CONFIG.YEAR_LENGTH) + 1;

@@ -56,8 +56,13 @@ function gigaPost(url: string, headers: Record<string, string>, body: string, ti
   return new Promise((resolve, reject) => {
     // аудит-51 P1-6: раньше здесь было rejectUnauthorized:false — MITM мог забрать
     // client_secret и Bearer-токены. Теперь цепочка проверяется по CA Минцифры;
-    // фолбэк без проверки остаётся только если файл сертификата потерян.
-    const tls: https.RequestOptions = GIGA_CA ? { ca: GIGA_CA } : { rejectUnauthorized: false };
+    // если файл сертификата потерян — НЕ отключаем проверку молча: требуем явный флаг
+    // GDS_GIGA_ALLOW_INSECURE=1 (осознанный выбор того, кто ставит сервер).
+    const tls: https.RequestOptions = GIGA_CA
+      ? { ca: GIGA_CA }
+      : process.env.GDS_GIGA_ALLOW_INSECURE === '1'
+        ? { rejectUnauthorized: false }
+        : {};
     const req = https.request(url, { method: 'POST', headers, ...tls }, (res) => {
       const chunks: Buffer[] = [];
       res.on('data', (c: Buffer) => chunks.push(c));

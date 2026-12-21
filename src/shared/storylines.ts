@@ -33,7 +33,7 @@ export const STORY_ARCS: Record<string, StoryArc> = {
   // Арка «Оффер» (M1, «Личные истории»): сотрудник Lv2+ получает предложение от конкурентов.
   offer: {
     id: 'offer',
-    epilogueAfterDays: 56, // 8 недель (аудит-51 P1-1)
+    epilogueAfterDays: 56, // 8 недель = 56 дней (аудит-51 P1-1)
     steps: [
       {
         title: '💼 Предложение от конкурентов',
@@ -46,7 +46,7 @@ export const STORY_ARCS: Record<string, StoryArc> = {
       },
       {
         title: '💪 {name}: верность',
-        text: '{name} {отказал конкурентам и остался в студии/отказала конкурентам и осталась в студии@name}. За эти недели {он заметно вырос/она заметно выросла@name} как специалист — в команде шутят, что «нашего не перекупить».',
+        text: '{name} {отказал конкурентам и остался в студии/отказала конкурентам и осталась в студии@name}. За это время {он заметно вырос/она заметно выросла@name} как специалист — в команде шутят, что «нашего не перекупить».',
         options: [
           { id: 'ok', label: 'Отлично!', fans: 150 },
         ],
@@ -65,7 +65,7 @@ export const STORY_ARCS: Record<string, StoryArc> = {
   // «пустить на самотёк» — рулетка 50/50 (сломается / станет крепче).
   burnout: {
     id: 'burnout',
-    epilogueAfterDays: 42, // 6 недель (аудит-51 P1-1)
+    epilogueAfterDays: 42, // 6 недель = 42 дня (аудит-51 P1-1)
     steps: [
       {
         title: '🔋 {name} выгорает',
@@ -104,7 +104,7 @@ export const STORY_ARCS: Record<string, StoryArc> = {
   // Сбудется — всплеск преданности; нет — мечта просто подождёт (без штрафов).
   dream: {
     id: 'dream',
-    epilogueAfterDays: 180, // полгода — уже в днях // v1.40: полгода на разработку игры по запросу
+    epilogueAfterDays: 180, // полгода = 180 дней; v1.40: полгода на разработку игры по запросу
     steps: [
       {
         title: '🌠 Игра мечты',
@@ -144,7 +144,7 @@ export const STORY_ARCS: Record<string, StoryArc> = {
   // разговор — ~60%, «пусть сами» — рулетка 50/50 (+2 обоим / осадок −2 первому).
   rivalry: {
     id: 'rivalry',
-    epilogueAfterDays: 42, // 6 недель (аудит-51 P1-1)
+    epilogueAfterDays: 42, // 6 недель = 42 дня (аудит-51 P1-1)
     steps: [
       {
         title: '⚔️ Спор самолюбий',
@@ -175,7 +175,7 @@ export const STORY_ARCS: Record<string, StoryArc> = {
   // «Наставник»: ветеран подтягивает новичка (или новичок сам). Растит младшего.
   mentorship: {
     id: 'mentorship',
-    epilogueAfterDays: 42, // 6 недель (аудит-51 P1-1)
+    epilogueAfterDays: 42, // 6 недель = 42 дня (аудит-51 P1-1)
     steps: [
       {
         title: '🧑‍🏫 Наставник',
@@ -206,7 +206,7 @@ export const STORY_ARCS: Record<string, StoryArc> = {
   // рулетка — синтез (+2 обоим) либо холодное перемирие (без эффекта).
   generations: {
     id: 'generations',
-    epilogueAfterDays: 35, // 5 недель (аудит-51 P1-1)
+    epilogueAfterDays: 35, // 5 недель = 35 дней (аудит-51 P1-1)
     steps: [
       {
         title: '🕹️ Старые против новых',

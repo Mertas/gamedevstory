@@ -4,7 +4,8 @@
 // 3) семантика буста: отказ ≠ использован, успех = +хайп, провал = только баги.
 import { describe, expect, it } from 'vitest';
 import { CONFIG } from '../src/core/config';
-import { advanceWeeks, newGame, releaseAction, resolveBoostAction, resolveEventAction, resolveGamedexAction, startProjectAction, tick } from '../src/core/engine';
+import { advanceWeeks, newGame, releaseAction, resolveBoostAction, resolveEventAction, resolveGamedexAction, resolveMinigameAction, startProjectAction, tick } from '../src/core/engine';
+import { pushEvent, flushEventQueue } from '../src/core/events';
 import { createRng } from '../src/core/rng';
 import { autopilotProjectInput } from '../src/core/sim/policy';
 import { isUnlocked } from '../src/shared/rules';
@@ -607,6 +608,102 @@ describe('isValidGameState', () => {
 
   it('отклоняет сейв «из будущего» (saveVersion > SAVE_VERSION)', () => {
     expect(isValidGameState({ ...newGame(1), saveVersion: SAVE_VERSION + 1 })).toBe(false);
+  });
+
+  it('отклоняет отрицательных фанатов (аудит: отрицательные ломали fanMult/продажи)', () => {
+    expect(isValidGameState({ ...newGame(1), fans: -1 })).toBe(false);
+    expect(isValidGameState({ ...newGame(1), fans: 0 })).toBe(true);
+  });
+
+  it('миграция v24: старый сейв получает пустую очередь событий', () => {
+    const g = newGame(1) as Partial<GameState>;
+    g.saveVersion = 23;
+    delete g.eventQueue;
+    const m = migrateSave(g as GameState);
+    expect(m.saveVersion).toBe(SAVE_VERSION);
+    expect(m.eventQueue).toEqual([]);
+  });
+});
+
+// аудит: фанаты не уходят в минус и в конце тика (штрафы, тиры саги, купоны и т.п.)
+describe('аудит: фанаты — неотрицательные', () => {
+  it('тик зажимает отрицательных фанатов в ноль', () => {
+    const g = newGame(3);
+    g.fans = -500;
+    tick(g);
+    expect(g.fans).toBeGreaterThanOrEqual(0);
+  });
+});
+
+// аудит: очередь отложенных событий — «одно событие за раз», ничего не теряется
+describe('аудит: очередь событий (eventQueue)', () => {
+  it('pushEvent ставит в очередь занятую сцену, flush поднимает по одному', () => {
+    const g = newGame(1);
+    g.pendingEvent = null;
+    pushEvent(g, { type: 'info', title: 'A', text: 'a' });
+    expect(g.pendingEvent).toMatchObject({ title: 'A' });
+    pushEvent(g, { type: 'info', title: 'B', text: 'b' });
+    pushEvent(g, { type: 'info', title: 'C', text: 'c' });
+    expect(g.eventQueue?.length).toBe(2);
+    expect(g.pendingEvent).toMatchObject({ title: 'A' });
+    // первое закрыли — сразу всплывает второе
+    resolveEventAction(g);
+    expect(g.pendingEvent).toMatchObject({ title: 'B' });
+    expect(g.eventQueue?.length).toBe(1);
+    resolveEventAction(g);
+    expect(g.pendingEvent).toMatchObject({ title: 'C' });
+    resolveEventAction(g);
+    expect(g.pendingEvent).toBeNull();
+    expect(g.eventQueue).toEqual([]);
+  });
+
+  it('снятие мини-игры поднимает отложенное событие', () => {
+    const g = newGame(1);
+    g.pendingEvent = { type: 'minigame', gameId: 'x' };
+    g.eventQueue = [{ type: 'info', title: 'После', text: 'т' }];
+    expect(resolveMinigameAction(g, 0, true).ok).toBe(true);
+    expect(g.pendingEvent).toMatchObject({ type: 'info', title: 'После' });
+  });
+
+  it('конец тика поднимает отложенное событие, если сцена свободна', () => {
+    const g = newGame(1);
+    g.pendingEvent = null;
+    g.eventQueue = [{ type: 'info', title: 'Ждёт', text: 'т' }];
+    tick(g);
+    expect(g.pendingEvent).toMatchObject({ type: 'info', title: 'Ждёт' });
+    expect(g.eventQueue).toEqual([]);
+  });
+
+  it('flush не трогает очередь, пока сцена занята', () => {
+    const g = newGame(1);
+    g.pendingEvent = { type: 'info', title: 'Занято', text: 'т' };
+    g.eventQueue = [{ type: 'info', title: 'Ждёт', text: 'т' }];
+    flushEventQueue(g);
+    expect(g.pendingEvent).toMatchObject({ title: 'Занято' });
+    expect(g.eventQueue?.length).toBe(1);
+  });
+
+  it('релиз: итог не теряет чужой открытый попап — встаёт в очередь', () => {
+    const g = newGame(1);
+    tick(g);
+    debugGame(g, 10);
+    g.pendingEvent = { type: 'info', title: 'Чужое', text: 'т' };
+    expect(releaseAction(g).ok).toBe(true);
+    expect(g.pendingEvent).toMatchObject({ title: 'Чужое' }); // чужой попап не перетёрт
+    expect(g.eventQueue?.some((e) => e.type === 'release_result')).toBe(true);
+    resolveEventAction(g);
+    expect(g.pendingEvent?.type).toBe('release_result'); // итог релиза всплыл следом
+  });
+
+  it('Gamedex, занятая другим попапом, не теряется (встаёт в очередь)', () => {
+    const g = newGame(1);
+    g.officeLevel = 2;
+    g.pendingEvent = { type: 'info', title: 'Занято', text: 'т' };
+    // день 92 года: w = (week − 1) === GAMEDEX_DAY − 1
+    g.week = CONFIG.GAMEDEX_DAY;
+    tick(g);
+    expect(g.pendingEvent).toMatchObject({ title: 'Занято' }); // чужой попап не перетёрт
+    expect(g.eventQueue?.some((e) => e.type === 'gamedex')).toBe(true);
   });
 });
 

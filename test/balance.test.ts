@@ -143,3 +143,29 @@ describe('AP-06: хозяйство «разумного» игрока (офи�
     expect(boosterCount(state)).toBe(mid);
   });
 });
+
+// Аудит-51 01-P2-8 (хвост): горизонт дальше 24 месяцев. Прежний баланс-тест смотрел только
+// 730 дней; на длинной дистанции находились банкротства и разгон инфляции. Здесь — 3 года
+// (1095 дней) на тех же пяти сидах: без банкротства, с релизами и без неконтролируемого разгона.
+describe('баланс: длинный горизонт (3 года, 1095 дней)', () => {
+  const THREE_YEARS = 3 * CONFIG.YEAR_LENGTH;
+  const seeds = [1, 2, 3, 4, 5];
+
+  it('не банкротится и продолжает выпускать игры', () => {
+    for (const seed of seeds) {
+      const { state, stats } = runSimulation(THREE_YEARS, seed);
+      expect(state.bankrupt, `seed ${seed}`).toBe(false);
+      expect(stats.releases, `seed ${seed}`).toBeGreaterThanOrEqual(6);
+    }
+  });
+
+  it('касса не уходит в неконтролируемый разгон (активы меньше 50 000K)', () => {
+    for (const seed of seeds) {
+      const { state } = runSimulation(THREE_YEARS, seed);
+      expect(state.money, `seed ${seed}`).toBeLessThan(50_000);
+      expect(Number.isFinite(state.money), `seed ${seed}`).toBe(true);
+      expect(Number.isFinite(state.fans), `seed ${seed}`).toBe(true);
+      expect(state.fans, `seed ${seed}`).toBeGreaterThanOrEqual(0);
+    }
+  });
+}, 60_000);
