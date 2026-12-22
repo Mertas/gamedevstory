@@ -1,7 +1,7 @@
 // ─── Контракты ───
 import { useState } from 'react';
-import { actionTakeContract, useGame, useMeta } from '../../store';
-import { fmtInt, fmtK } from '../../../shared/nums';
+import { actionCancelContract, actionTakeContract, useGame, useMeta } from '../../store';
+import { fmtK } from '../../../shared/nums';
 import { CONFIG } from '../../../core/config';
 import { contractForecast } from '../../../core/formulas';
 import { dateLabel } from '../../../shared/meta';
@@ -50,6 +50,13 @@ export function ContractsApp() {
           <div className="w95-hint">
             П: {Math.round(c.progress.program)} · С: {Math.round(c.progress.scenario)} · Г: {Math.round(c.progress.graphics)} · З: {Math.round(c.progress.sound)}
           </div>
+          <button
+            className="w95-btn"
+            title="Бригада вернётся к текущей игре; повтор заказа — после кулдауна"
+            onClick={() => actionCancelContract(c.id)}
+          >
+            Отменить контракт
+          </button>
         </div>
       ))}
 
@@ -68,7 +75,7 @@ export function ContractsApp() {
                 <td className="w95-hint">
                   П{c.reqProgram ?? '—'} С{c.reqScenario ?? '—'} Г{c.reqGraphics ?? '—'} З{c.reqSound ?? '—'}
                 </td>
-                <td>{fmtInt(c.rewardMin ?? 0)}–{fmtK(c.rewardMax ?? 0)} + {c.prMin ?? 0}–{c.prMax ?? 0} PR</td>
+                <td>{fmtK((c.rewardMin ?? 0) * 0.1)}–{fmtK((c.rewardMax ?? 0) * 0.1)} + {c.prMin ?? 0}–{c.prMax ?? 0} PR</td>
                 <td>
                   {st.active
                     ? <span className="w95-hint">в работе</span>

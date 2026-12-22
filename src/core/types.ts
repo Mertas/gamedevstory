@@ -511,6 +511,8 @@ export interface GameState {
   emergencyFundUsed: boolean;
   bankrupt: boolean;
   pendingEvent: PendingEvent;
+  /** аудит: отложенные события (сцена занята — «одно событие за раз»; миграция v24) */
+  eventQueue?: Array<Exclude<PendingEvent, null>>;
   /** PLAN-44: сюжетные линии (миграция v11; у очень старых сейвов пересоздастся в migrate) */
   story?: StoryState;
   /** PLAN-49: сага «Синяя Комета» — скрытая главная линия партии */

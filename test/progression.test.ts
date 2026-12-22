@@ -2,14 +2,16 @@
 import { describe, expect, it } from 'vitest';
 import { CONFIG } from '../src/core/config';
 import {
-  applyCareerManual, buyAd, buyBooster, buyCareerManual, levelUpStaff, startOwnConsole, takeContract,
+  applyCareerManual, buyAd, buyBooster, buyCareerManual, cancelContract, levelUpStaff, startOwnConsole, takeContract,
   trainStaff, applyBooster, tickSalesman, tickContracts,
 } from '../src/core/systems/progression';
+import { busyStaffIds } from '../src/core/systems/staff';
 import { contractForecast } from '../src/core/formulas';
 import type { Staff } from '../src/core/types';
 import { isUnlocked, devTick } from '../src/core/systems/dev';
 import { createRng } from '../src/core/rng';
 import { newGame } from '../src/core/engine';
+import { CONTRACTS } from '../src/core/data/db';
 
 const rng = () => createRng(42);
 
@@ -280,6 +282,38 @@ describe('M4: контракты', () => {
       }
     }
     expect(cs.done).toBe(true);
+  });
+
+  it('отказ от контракта: снимается с работы, бригада снова свободна', () => {
+    const g = gameWithStaff();
+    const id = g.staff[0]!.id;
+    expect(cancelContract(g, 1).ok).toBe(false); // брать нечего
+    expect(takeContract(g, 1, [id], rng()).ok).toBe(true);
+    expect(busyStaffIds(g).has(id)).toBe(true);
+    expect(cancelContract(g, 1).ok).toBe(true);
+    expect(g.contracts.some((c) => !c.done)).toBe(false);
+    expect(busyStaffIds(g).has(id)).toBe(false);
+    expect(cancelContract(g, 1).ok).toBe(false); // повторно нечего отменять
+  });
+
+  it('выплата при сдаче — в тысячах (сырые вехи БД ×0.1), UI показывает тот же диапазон', () => {
+    // вехи БД хранят награду «×10» (800–1600 → 80–160K): движок платит reward×0.1,
+    // а окно «Контракты» обязано печатать те же числа, что придут на счёт.
+    const g = gameWithStaff();
+    expect(takeContract(g, 1, [g.staff[0]!.id], rng()).ok).toBe(true);
+    const cs = g.contracts[0]!;
+    cs.progress.program = 999; cs.progress.graphics = 999; // требования выполнены
+    const moneyBefore = g.money;
+    tickContracts(g, rng());
+    expect(cs.done).toBe(true);
+    const row = CONTRACTS.find((x) => x.id === 1)!;
+    const lo = (row.rewardMin ?? 0) * 0.1;
+    const hi = (row.rewardMax ?? 0) * 0.1;
+    expect(lo).toBeGreaterThanOrEqual(50); // не «8K» за мангу
+    expect(hi).toBeLessThanOrEqual(1000);
+    const paid = g.money - moneyBefore;
+    expect(paid).toBeGreaterThanOrEqual(lo);
+    expect(paid).toBeLessThanOrEqual(hi);
   });
 });
 

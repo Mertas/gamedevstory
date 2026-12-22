@@ -303,7 +303,7 @@ export function resolveStory(state: GameState, optionId: string, rng: Rng): Acti
 
   if (opt.cost != null) state.money -= opt.cost;
   if (opt.money) state.money += opt.money;
-  if (opt.fans) state.fans += opt.fans;
+  if (opt.fans) state.fans = Math.max(0, state.fans + opt.fans); // аудит: фанаты не уходят в минус
 
   const name = arcState.staffName ?? 'Сотрудник';
   const name2 = arcState.staffName2 ?? 'Коллега';
@@ -356,7 +356,7 @@ export function resolveStory(state: GameState, optionId: string, rng: Rng): Acti
     if (ev.step === 1) {
       if (optionId === 'rest' || optionId === 'bonus') {
         arcState.outcome = optionId;
-        arcState.waitUntil = state.week + arc.epilogueAfterDays; // забота — 6 недель
+        arcState.waitUntil = state.week + arc.epilogueAfterDays; // забота — 6 недель (42 дня)
         log(
           state,
           optionId === 'rest'
@@ -365,7 +365,7 @@ export function resolveStory(state: GameState, optionId: string, rng: Rng): Acti
         );
       } else if (optionId === 'risk') {
         arcState.outcome = 'risk';
-        arcState.waitUntil = state.week + 28; // рулетка — 4 недели (аудит-51 P1-1)
+        arcState.waitUntil = state.week + 28; // рулетка — 4 недели = 28 дней (аудит-51 P1-1)
         log(state, `🎲 ${name}: решили не вмешиваться — как пойдёт`);
       }
     } else if (ev.step === 2) {
@@ -387,7 +387,7 @@ export function resolveStory(state: GameState, optionId: string, rng: Rng): Acti
       if (optionId === 'promise') {
         arcState.outcome = 'promise';
         arcState.startWeek = state.week;
-        arcState.waitUntil = state.week + arc.epilogueAfterDays; // v1.40: на мечту — полгода
+        arcState.waitUntil = state.week + arc.epilogueAfterDays; // v1.40: на мечту — полгода (180 дней)
         log(state, `🌠 Обещали ${name} игру в жанре «${genreName(arcState.genreId)}»`);
       } else if (optionId === 'decline') {
         arcState.outcome = 'declined';
@@ -438,7 +438,7 @@ export function resolveStory(state: GameState, optionId: string, rng: Rng): Acti
         log(state, `🧑‍🏫 ${name} ${gform('взялся/взялась', g1)} подтянуть ${name2}`);
       } else if (optionId === 'decline') {
         arcState.outcome = 'decline';
-        arcState.waitUntil = state.week + 28; // 4 недели (аудит-51 P1-1)
+        arcState.waitUntil = state.week + 28; // 4 недели = 28 дней (аудит-51 P1-1)
         log(state, `🧑‍🏫 ${name2} разбирается ${gform('сам/сама', g2)}`);
       }
     } else if (ev.step === 2) {
@@ -487,7 +487,9 @@ export function resolveStory(state: GameState, optionId: string, rng: Rng): Acti
     }
   }
   state.pendingEvent = null;
-  // v1.40: завершённый квест открывает следующий слот только через год
-  if (arcState.done) st.flags.nextQuestWeek = state.week + CONFIG.YEAR_LENGTH;
+  // v1.40: завершённый процедурный квест открывает следующий слот только через год.
+  // аудит: авторские арки (offer/dream/burnout/rivalry/mentorship/generations) слот квестов
+  // не трогают — иначе после каждой из них процедурный квест отодвигался бы на год.
+  if (ev.arcId === 'quest' && arcState.done) st.flags.nextQuestWeek = state.week + CONFIG.YEAR_LENGTH;
   return { ok: true };
 }

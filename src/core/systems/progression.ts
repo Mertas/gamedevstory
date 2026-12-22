@@ -445,6 +445,16 @@ export function takeContract(state: GameState, contractId: number, staffIds: str
   return { ok: true };
 }
 
+/** Отказаться от взятого контракта: снимаем с работы, бригада свободна (аудит: отмены не было). */
+export function cancelContract(state: GameState, contractId: number): ActionResult {
+  const i = state.contracts.findIndex((x) => x.id === contractId && !x.done);
+  if (i < 0) return { ok: false, error: 'Нет активного контракта' };
+  const c = state.contracts[i]!;
+  state.contracts.splice(i, 1);
+  log(state, `📝 Контракт «${c.name}» отменён — бригада свободна`);
+  return { ok: true };
+}
+
 export function tickContracts(state: GameState, rng: Rng): void {
   for (const c of state.contracts) {
     if (c.done) continue;

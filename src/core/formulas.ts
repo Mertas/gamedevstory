@@ -171,7 +171,9 @@ function popMult(grade: string): number {
 }
 
 export function fanMult(fans: number): number {
-  return Math.min(CONFIG.FAN_MULT_CAP, 1 + Math.log10(1 + fans / CONFIG.FAN_MULT_DIV));
+  // аудит: отрицательные/NaN фанаты давали NaN в продажах — считаем от неотрицательного числа
+  const f = Number.isFinite(fans) ? Math.max(0, fans) : 0;
+  return Math.min(CONFIG.FAN_MULT_CAP, 1 + Math.log10(1 + f / CONFIG.FAN_MULT_DIV));
 }
 
 export function hypeMult(fame: number, hype: number): number {

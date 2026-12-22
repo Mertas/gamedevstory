@@ -31,7 +31,7 @@ for (const n of Object.values(nodes)) {
 
 // ── валидация ──
 const EFFECT_KINDS = new Set(['flag', 'artifact', 'trust', 'noise', 'conscience', 'culture', 'biz', 'money', 'fans', 'when']);
-const COND_KEYS = new Set(['flag', 'notFlag', 'notFlags', 'flagsAll', 'flagsAny', 'flagsCount', 'fansMin', 'heroJob', 'moneyMin', 'moneyMax', 'noiseMin', 'noiseMax', 'conscienceMin', 'conscienceMax']);
+const COND_KEYS = new Set(['flag', 'notFlag', 'notFlags', 'flagsAll', 'flagsAny', 'flagsCount', 'artifactsAny', 'artifactsAll', 'fansMin', 'heroJob', 'moneyMin', 'moneyMax', 'noiseMin', 'noiseMax', 'conscienceMin', 'conscienceMax', 'cultureMin', 'cultureMax', 'bizMin', 'bizMax']);
 const NODE_KEYS = new Set(['act', 'disp', 'title', 'art', 'emoji', 'accent', 'face', 'prompt', 'text', 'onEnter', 'inserts', 'choices', 'slots', 'stub', 'final', 'hold']);
 const errs = [];
 const checkEffects = (effs, where) => {
@@ -49,11 +49,11 @@ const checkEffects = (effs, where) => {
 };
 const checkCond = (c, where) => {
   if (!c) return;
-  const NUMERIC = ['moneyMin', 'moneyMax', 'noiseMin', 'noiseMax', 'conscienceMin', 'conscienceMax'];
+  const NUMERIC = ['moneyMin', 'moneyMax', 'noiseMin', 'noiseMax', 'conscienceMin', 'conscienceMax', 'cultureMin', 'cultureMax', 'bizMin', 'bizMax'];
   for (const k of Object.keys(c)) {
     if (!COND_KEYS.has(k)) errs.push(`${where}: неизвестное условие «${k}»`);
     else if (NUMERIC.includes(k) && typeof c[k] !== 'number') errs.push(`${where}: условие «${k}» должно быть числом`);
-    else if ((k === 'notFlags' || k === 'flagsAll' || k === 'flagsAny') && (!Array.isArray(c[k]) || c[k].some((x) => typeof x !== 'string'))) errs.push(`${where}: условие «${k}» — массив строк`);
+    else if ((k === 'notFlags' || k === 'flagsAll' || k === 'flagsAny' || k === 'artifactsAny' || k === 'artifactsAll') && (!Array.isArray(c[k]) || c[k].some((x) => typeof x !== 'string'))) errs.push(`${where}: условие «${k}» — массив строк`);
     else if (k === 'flagsCount' && (!c[k] || !Array.isArray(c[k].any) || c[k].any.some((x) => typeof x !== 'string') || typeof c[k].min !== 'number')) errs.push(`${where}: условие «flagsCount» — { any: string[], min: number }`);
   }
 };
@@ -76,6 +76,49 @@ for (const [id, n] of Object.entries(nodes)) {
   checkEffects(n.onEnter, `${id} onEnter`);
   for (const [key, arr] of Object.entries(n.slots ?? {})) {
     for (const v of arr) checkCond(v?.when, `${id} slot ${key}`);
+  }
+}
+// аудит (05-P2-2, страж «флаг заведён — есть потребитель»): каждый флаг/артефакт, который
+// заводит контент, должен кем-то читаться в saga.json (условие варианта/вставки/слота) или в
+// движке (список ENGINE_FLAGS/ENGINE_ARTIFACTS — потребители вне контента).
+const ENGINE_FLAGS = new Set([
+  'без партнёра', // ставит initRoles/syncPartnerGone (core/systems/saga.ts)
+  'ремейк', // читает sagaEpilogFor → эпилог «Кассовый» (core/systems/saga.ts)
+]); // флаги, которые читает движок, а не условия контента
+const ENGINE_ARTIFACTS = new Set(); // артефакты читаются только условиями контента
+{
+  const produced = new Map(); // name -> [where]
+  const read = new Set(); // флаги, которые читают условия контента
+  const readArt = new Set(); // артефакты, которые читают условия контента
+  const addProd = (name, where) => { if (!produced.has(name)) produced.set(name, []); produced.get(name).push(where); };
+  const scanCond = (c) => {
+    if (!c) return;
+    for (const k of Object.keys(c)) {
+      const v = c[k];
+      if (k === 'flag' || k === 'notFlag') { if (v) read.add(v); }
+      else if (k === 'notFlags' || k === 'flagsAll' || k === 'flagsAny') for (const f of v ?? []) read.add(f);
+      else if (k === 'flagsCount') for (const f of v?.any ?? []) read.add(f);
+      else if (k === 'artifactsAny' || k === 'artifactsAll') for (const a of v ?? []) readArt.add(a);
+    }
+  };
+  const scanEff = (arr, where) => {
+    for (const e of arr ?? []) {
+      if (e.k === 'flag') { if (e.name) addProd(e.name, where); }
+      if (e.k === 'artifact') { if (e.name) addProd('ART:' + e.name, where); }
+      if (e.k === 'when') { scanCond(e.cond, where); scanEff(e.effects, where); }
+    }
+  };
+  for (const [id, n] of Object.entries(saga.nodes)) {
+    scanEff(n.onEnter, `${id} onEnter`);
+    (n.inserts ?? []).forEach((ins, i) => { scanCond(ins.when, `${id} ins#${i}`); scanEff(ins.effects, `${id} ins#${i}`); });
+    (n.choices ?? []).forEach((c, i) => { scanCond(c.cond, `${id}#${i}`); scanEff(c.effects, `${id}#${i}`); });
+    for (const [key, arr] of Object.entries(n.slots ?? {})) arr.forEach((v, i) => scanCond(v?.when, `${id} slot ${key}#${i}`));
+  }
+  for (const [name, where] of produced) {
+    const isArt = name.startsWith('ART:');
+    const bare = isArt ? name.slice(4) : name;
+    const ok = isArt ? (ENGINE_ARTIFACTS.has(bare) || readArt.has(bare)) : (ENGINE_FLAGS.has(bare) || read.has(bare));
+    if (!ok) errs.push(`флаг/артефакт «${bare}» заведён (${where.join(', ')}), но никем не читается — дайте отдачу или уберите`);
   }
 }
 if (errs.length) { console.error('[build-saga] ошибки:\n- ' + errs.join('\n- ')); process.exit(1); }
@@ -101,6 +144,10 @@ export type SagaCond = {
   /** хотя бы один из перечисленных флагов */
   flagsAny?: string[];
   flagsCount?: { any: string[]; min: number };
+  /** хотя бы один из перечисленных артефактов саги (витрина эпилогов) */
+  artifactsAny?: string[];
+  /** все перечисленные артефакты саги */
+  artifactsAll?: string[];
   /** нужно фанатов ≥ SAGA.FANS_MIN */
   fansMin?: boolean;
   /** профессия героя (HERO_CAREERS) */
@@ -114,6 +161,12 @@ export type SagaCond = {
   /** СОВЕСТЬ: низкая — conscienceMax, высокая — conscienceMin */
   conscienceMin?: number;
   conscienceMax?: number;
+  /** КУЛЬТУРА (музей/камера/фонд): пороги cultureMin/cultureMax */
+  cultureMin?: number;
+  cultureMax?: number;
+  /** БИЗНЕС (ремейк/выпуск как есть): пороги bizMin/bizMax */
+  bizMin?: number;
+  bizMax?: number;
 };
 
 export type SagaEffect =

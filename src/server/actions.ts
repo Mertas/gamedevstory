@@ -9,7 +9,7 @@ import {
   buySeatAction, dismissSalesmanAction, fireAction, searchAction, hireFromSearchAction, introSeenAction, levelUpAction, newGame, setBossAction,
   partnerBuyoutAction, partnerRentAction,
   releaseAction, resolveBoostAction, resolveEventAction, resolveFinaleAction, resolveGamedexAction, resolveMinigameAction, resolveSagaAction, resolveStoryAction, startOwnConsoleAction, startProjectAction,
-  takeContractAction, toggleMerchAction, trainAction, applyBoosterAction, restStaffAction, trainToMaxAction,
+  cancelContractAction, takeContractAction, toggleMerchAction, trainAction, applyBoosterAction, restStaffAction, trainToMaxAction,
   openCardPackAction, ackCardPackAction,
   acceptTvAction, declineTvAction, deferTvAction, closeTvResultAction,
 } from '../core/engine';
@@ -428,6 +428,10 @@ export function dispatchClientAction(s: SessionHost, msg: ClientAction): void {
       return;
     case 'take_contract':
       s.run(takeContractAction(s.game, msg.contractId, msg.staffIds));
+      s.emit();
+      return;
+    case 'cancel_contract':
+      s.run(cancelContractAction(s.game, msg.contractId));
       s.emit();
       return;
     case 'start_own_console': {

@@ -19,6 +19,7 @@ import { busyStaffIds } from './staff';
 import { cappedStats, effectiveStats, type StatBlock } from './hierarchy';
 import { onGameReleased } from './franchise';
 import { addBrandAll, addComboBrand, applyCombos } from './combos';
+import { pushEvent } from '../events';
 
 export function genreById(id: string) {
   return GENRES.find((g) => g.id === id)!;
@@ -269,7 +270,8 @@ export function devTick(state: GameState, rng: Rng): void {
         // 01.10: цена масштабируется от автора идеи — как и прибавка (сильный специалист предлагает дороже)
         const sum = s.stats.program + s.stats.scenario + s.stats.graphics + s.stats.sound;
         const cost = Math.max(CONFIG.BOOST_COST_MIN, Math.round(sum * CONFIG.BOOST_COST_STAT_PCT));
-        state.pendingEvent = { type: 'boost', staffId: s.id, cost };
+        // аудит: буст не перетирает открытый попап — встаёт в очередь «одно событие за раз»
+        pushEvent(state, { type: 'boost', staffId: s.id, cost });
         log(state, `${s.name} предлагает улучшить игру (${cost} PR)`);
       }
     }
@@ -285,8 +287,10 @@ export function devTick(state: GameState, rng: Rng): void {
     for (const k of ['fun', 'creativity', 'graphics', 'sound'] as const) {
       game.points[k] *= 1 - CONFIG.BLACKOUT_LOSS;
     }
-    log(state, 'Отключение электричества! Потеряно 30% очков разработки');
-    if (!state.pendingEvent) state.pendingEvent = { type: 'disaster', text: '⚡ Отключение электричества! Потеряно 30% накопленных очков разработки.' };
+    // аудит (05-P3-): процент потерь — из CONFIG, а не хардкодом (было «30%» в двух местах)
+    const lossPct = Math.round(CONFIG.BLACKOUT_LOSS * 100);
+    log(state, `Отключение электричества! Потеряно ${lossPct}% очков разработки`);
+    if (!state.pendingEvent) state.pendingEvent = { type: 'disaster', text: `⚡ Отключение электричества! Потеряно ${lossPct}% накопленных очков разработки.` };
   }
   if (rng.chance(CONFIG.BREAKDOWN_CHANCE)) {
     const loss = rng.int(CONFIG.BREAKDOWN_LOSS[0], CONFIG.BREAKDOWN_LOSS[1]);
@@ -398,7 +402,8 @@ export function releaseGame(state: GameState, rng: Rng, _name?: string): ActionR
   game.reviewMessages = scores.map((s) => pickMessage(s, rng));
   game.phase = 'released';
   game.releaseWeek = state.week;
-  state.pendingEvent = null;
+  // аудит: снимаем только попап «готова к выпуску» (его и нажали); чужое событие не обнуляем
+  if (state.pendingEvent?.type === 'ready_to_release') state.pendingEvent = null;
 
   // уровни жанра/типа
   const gl = Math.min(5, (state.genreLevels[game.genreId] ?? 0) + 1);
@@ -503,7 +508,8 @@ export function releaseGame(state: GameState, rng: Rng, _name?: string): ActionR
   const awardLine = combos.awards.length
     ? `\n🏅 Награда за коллекцию: ${combos.awards.map((a) => a.text).join('; ')}`
     : '';
-  state.pendingEvent = {
+  // аудит: итог релиза не перетирает открытый попап — встаёт в очередь (а если сцена свободна, показываем сразу)
+  pushEvent(state, {
     type: 'release_result',
     text:
       `🎉 «${game.name}» выпущена!\n` +
@@ -512,7 +518,7 @@ export function releaseGame(state: GameState, rng: Rng, _name?: string): ActionR
       (topContrib ? `\n\nВклад в разработку:\n${topContrib}` : '') +
       comboLine +
       awardLine,
-  };
+  });
   return { ok: true };
 }
 

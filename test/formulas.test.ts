@@ -198,6 +198,10 @@ describe('персонал и время', () => {
   it('fanMult: 0 фанатов → 1.0, растёт логарифмически с капом', () => {
     expect(fanMult(0)).toBeCloseTo(1);
     expect(fanMult(9900)).toBeLessThanOrEqual(3.0);
+    // аудит: отрицательные/NaN фанаты не дают NaN в продажах — считаем от нуля
+    expect(fanMult(-5000)).toBeCloseTo(1);
+    expect(Number.isNaN(fanMult(Number.NaN))).toBe(false);
+    expect(fanMult(Number.NaN)).toBeCloseTo(1);
     expect(hypeMult(10, 10)).toBeCloseTo(0.9);
     expect(hypeMult(100, 100)).toBeCloseTo(1.8);
   });

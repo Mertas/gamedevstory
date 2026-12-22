@@ -1,7 +1,7 @@
 {
   "name": "gamedev-story-clone",
   "private": true,
-  "version": "1.54.41",
+  "version": "1.54.42",
   "type": "module",
   "engines": {
     "node": ">=22.13"
@@ -13,6 +13,7 @@
     "play": "tsx scripts/playthrough.ts",
     "db:build": "tsx tools/build-db.ts",
     "saga:build": "node tools/build-saga.mjs",
+    "saga:check": "node quest-test/check-saga.mjs",
     "avatars": "tsx tools/make-avatars.ts",
     "dev": "vite",
     "server": "tsx src/server/server.ts",
@@ -20,7 +21,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "coverage": "vitest run --coverage",
-    "check": "pnpm typecheck && pnpm lint && pnpm test && pnpm audit:guard",
+    "check": "pnpm typecheck && pnpm lint && pnpm saga:check && pnpm test && pnpm audit:guard",
     "audit:guard": "node tools/audit-guard.mjs",
     "difficulty:gen": "tsx tools/gen-difficulty.ts"
   },

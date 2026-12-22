@@ -7,6 +7,7 @@ import type { CareerId } from '../core/data/schema';
 import { newGame } from '../core/engine';
 import { ensureDifficulty, isDifficultyId } from '../core/difficulty';
 import { consoleEvents } from '../core/systems/market';
+import { dropQueuedEvents } from '../core/events';
 import { type GameState, type MerchBudgetId, type MerchLineId, type StartProjectInput } from '../core/types';
 import { chatSystem, resetChat, type ChatState } from '../shared/chat';
 import type { MetaData } from '../shared/meta';
@@ -82,6 +83,7 @@ export type ClientAction = { autopilot?: boolean } & (
   // M4
   | { type: 'buy_ad'; adId: number }
   | { type: 'take_contract'; contractId: number; staffIds: string[] }
+  | { type: 'cancel_contract'; contractId: number } // аудит: отказаться от взятого заказа
   | { type: 'start_own_console'; name: string; kind: 'console' | 'portable'; cpu: string; media: string }
   // PLAN-52 M1/M2: медиа-империя — линия мерча на франшизе («Империя»): тип линии + вложения
   | { type: 'merch_toggle'; key: string; line?: MerchLineId; budget?: MerchBudgetId }
@@ -421,6 +423,7 @@ export class GameServer {
     if (now - this.gamedexSeenAt < CONFIG.GAMEDEX_AUTO_SKIP_MS) return;
     this.gamedexSeenAt = null;
     this.game.pendingEvent = null;
+    dropQueuedEvents(this.game, (ev) => ev.type === 'gamedex'); // аудит: и отложенную выставку тоже
     this.game.gamedexHere = false;
     log(this.game, '🎪 Gamedex уехала, не дождавшись вашего стенда. До следующего июля');
     this.autosave(true);

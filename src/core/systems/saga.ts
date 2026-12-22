@@ -57,7 +57,7 @@ export function sagaApplyEffects(state: GameState, effs?: SagaEffect[]): void {
       const ti = Math.max(0, Math.min(Math.abs(e.v), tiers.length) - 1);
       const val = tiers[ti] ?? 0;
       if (e.k === 'money') state.money += e.v > 0 ? val : -val;
-      else state.fans += e.v > 0 ? val : -val;
+      else state.fans = Math.max(0, state.fans + (e.v > 0 ? val : -val)); // аудит: фанаты не уходят в минус
       continue;
     }
     // скрытые шкалы: noise | conscience | culture | biz

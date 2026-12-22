@@ -23,6 +23,8 @@ export interface SagaTextSource {
   }>;
   saga?: {
     flags: string[];
+    /** артефакты, найденные по ходу саги (флаер, фрагмент кода, лот №23, картридж) */
+    artifacts?: string[];
     roles?: Record<string, { name: string; gender: Gender }>;
     /** скрытые шкалы: noise, conscience, culture, biz */
     scales?: Record<string, number>;
@@ -51,6 +53,9 @@ export function sagaCondOk(src: SagaTextSource, cond?: SagaCond): boolean {
   if (cond.flagsAll?.length && !cond.flagsAll.every((f) => src.saga?.flags.includes(f))) return false;
   if (cond.flagsAny?.length && !cond.flagsAny.some((f) => src.saga?.flags.includes(f))) return false;
   if (cond.flagsCount && (cond.flagsCount.any ?? []).filter((f) => src.saga?.flags.includes(f)).length < cond.flagsCount.min) return false;
+  // аудит (05-P2-2): артефакты саги — витрина в эпилогах/условиях («есть хотя бы один» / «есть все»)
+  if (cond.artifactsAny?.length && !cond.artifactsAny.some((a) => src.saga?.artifacts?.includes(a))) return false;
+  if (cond.artifactsAll?.length && !cond.artifactsAll.every((a) => src.saga?.artifacts?.includes(a))) return false;
   if (cond.fansMin && (src.fans ?? 0) < CONFIG.SAGA.FANS_MIN) return false;
   if (cond.heroJob) {
     const job = heroOf(src)?.activeCareer ?? null;
@@ -64,6 +69,11 @@ export function sagaCondOk(src: SagaTextSource, cond?: SagaCond): boolean {
   if (cond.noiseMax != null && (sc['noise'] ?? 0) > cond.noiseMax) return false;
   if (cond.conscienceMin != null && (sc['conscience'] ?? 0) < cond.conscienceMin) return false;
   if (cond.conscienceMax != null && (sc['conscience'] ?? 0) > cond.conscienceMax) return false;
+  // аудит (05-P2-2): шкалы КУЛЬТУРА и БИЗНЕС тоже читаются — эпилог/титул звучат по-разному
+  if (cond.cultureMin != null && (sc['culture'] ?? 0) < cond.cultureMin) return false;
+  if (cond.cultureMax != null && (sc['culture'] ?? 0) > cond.cultureMax) return false;
+  if (cond.bizMin != null && (sc['biz'] ?? 0) < cond.bizMin) return false;
+  if (cond.bizMax != null && (sc['biz'] ?? 0) > cond.bizMax) return false;
   return true;
 }
 

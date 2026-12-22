@@ -690,6 +690,10 @@ export function actionBuyAd(adId: number) {
 export function actionTakeContract(contractId: number, staffIds: string[]) {
   send({ type: 'take_contract', contractId, staffIds });
 }
+
+export function actionCancelContract(contractId: number) {
+  send({ type: 'cancel_contract', contractId });
+}
 export function actionStartOwnConsole(name: string, kind: string, cpu: string, media: string) {
   send({ type: 'start_own_console', name, kind, cpu, media });
 }

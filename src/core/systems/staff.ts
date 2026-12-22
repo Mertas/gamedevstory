@@ -221,6 +221,18 @@ export function fireStaff(state: GameState, staffId: string): ActionResult {
   if (state.staff.length <= 1) return { ok: false, error: 'Нельзя уволить последнего сотрудника' };
   detachChildren(state, s.id); // PLAN-53: его подчинённые переходят к его руководителю
   state.staff.splice(i, 1);
+  // аудит: уволенный не остаётся «призраком» в контрактах и в текущем проекте
+  for (const c of state.contracts) {
+    if (!c.done && c.staffIds.includes(staffId)) c.staffIds = c.staffIds.filter((id) => id !== staffId);
+  }
+  const ag = state.activeGame;
+  if (ag) {
+    for (const role of Object.keys(ag.assignments) as Array<keyof typeof ag.assignments>) {
+      const ids = ag.assignments[role];
+      if (ids?.includes(staffId)) ag.assignments[role] = ids.filter((id) => id !== staffId);
+    }
+    if (ag.proposalStaffId === staffId) ag.proposalStaffId = null;
+  }
   // аудит 05.09: уволенный возвращается в пул кандидатов (раньше hiredIds.push() делал
   // обратное заявленному — повторный найм был невозможен, плюс копились дубли)
   state.hiredIds = state.hiredIds.filter((id) => id !== s.id);
