@@ -5,7 +5,7 @@ import { AutopilotController, buildDecisionContext, createAutopilotPolicy, fitDi
 import type { AutopilotHost } from '../src/server/autopilot';
 import { ChatOrchestrator } from '../src/server/chatflow';
 import type { ChatThread } from '../src/server/game';
-import { autopilotProjectInput, sequelOpportunity, weakKey, type PolicyAction } from '../src/core/sim/policy';
+import { autopilotProjectInput, pickBestCombo, sequelOpportunity, weakKey, type PolicyAction } from '../src/core/sim/policy';
 import { STAFF } from '../src/core/data/db';
 import { makeStaffFromData } from '../src/core/systems/staff';
 import { resetChat } from '../src/shared/chat';
@@ -853,5 +853,35 @@ describe('AP-09: найм и увольнения', () => {
     const j2: PolicyAction[] = [];
     pol.turn(g, j2);
     expect(j2.some((a) => a.type === 'hire')).toBe(true);
+  });
+});
+
+describe('PLAN-58: автопилот ловит моду (тренд популярности жанров)', () => {
+  it('pickBestCombo внутри градации выбирает жанр в моде, а не самый дешёвый', () => {
+    const g = fresh();
+    // S-комбо puzzle×reversi «занято» прошлым проектом — выбираем из A-комбо.
+    // Год 1: триватория×пират — C-спрос и дёшево (146K); приключение×ниндзя — C;
+    // год 6: приключение×ниндзя — B-спрос (1.3), триватория×пират — C (1.105)
+    g.year = 6;
+    const pick6 = pickBestCombo(g, { genreId: 'puzzle', typeId: 'reversi' });
+    expect(pick6).not.toBeNull();
+    expect(pick6!.grade).toBe('A');
+    expect(pick6!.genreId).toBe('adventure'); // B-спрос (год 6) обходит более дешёвый C-спрос
+    // А в год 1 тот же выбор — самый дешёвый A-комбо (спрос у всех C)
+    g.year = 1;
+    const pick1 = pickBestCombo(g, { genreId: 'puzzle', typeId: 'reversi' });
+    expect(pick1!.genreId).toBe('trivia');
+    // отдача: у выбора года 6 выше ожидаемый множитель, чем у выбора года 1
+    expect(pick6!.expected ?? 0).toBeGreaterThan(pick1!.expected ?? 0);
+  });
+
+  it('buildDecisionContext: строка «Рынок» с модой (без градаций и процентов)', () => {
+    const g = fresh();
+    const ctx = buildDecisionContext(g);
+    expect(ctx.trend).toBeTruthy();
+    expect(ctx.trend).toContain('сейчас в моде');
+    expect(ctx.trend).toContain('остыли');
+    // только открытые жанры старта: таблица, приключение, викторина, пазл, обучение
+    expect(ctx.trend).not.toContain('Ролевая игра');
   });
 });

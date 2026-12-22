@@ -1,9 +1,10 @@
 // Рынок: продажи по дням, фанаты, жизненный цикл консолей, награды.
 import { CONFIG } from '../config';
 import { CONSOLES } from '../data/db';
+import { awardSalesMult } from '../formulas';
 import { log } from '../log';
 import type { Rng } from '../rng';
-import type { ActionResult, GamedexOption, GameState } from '../types';
+import type { ActionResult, GamedexOption, GameRecord, GameState } from '../types';
 import { dateToDay, EVENT_CONSOLE_REQ } from '../../shared/consoles';
 import { dropQueuedEvents, pushEvent } from '../events';
 
@@ -139,6 +140,24 @@ export function fanDecay(state: GameState): void {
   state.fans *= CONFIG.FAN_DECAY;
 }
 
+/**
+ * PLAN-58: награда умножает ОСТАТОК продаж игры ×AWARD_SALES_MULT (plan/05 §3.1,
+ * plan/09 §5) — та же механика, что у медиа-событий (game.mediaMult). Множитель
+ * постоянный для этой игры: dailySales применяет его к каждому следующему дню продаж
+ * (и к фактическим paidUnits/paidRevenue). Один раз на игру за церемонию: игра,
+ * получившая сразу Гран-при и «Лучший дизайн», не множится дважды. Игра уже снята
+ * с продаж — множитель не нужен (продаж больше нет).
+ */
+function awardSalesBoost(state: GameState, rec: GameRecord): boolean {
+  if (rec.awards.length === 0) return false;
+  const live = state.released.find(
+    (g) => !g.ended && g.name === rec.name && g.releaseWeek === rec.releaseWeek,
+  );
+  if (!live) return false;
+  live.mediaMult = (live.mediaMult ?? 1) * awardSalesMult(true);
+  return true;
+}
+
 // ежегодная церемония наград (M12W3)
 export function awardsCeremony(state: GameState, rng: Rng): void {
   // аудит-51 P1-8: окно участия — от прошлогодней церемонии до сегодняшней (раньше попадали
@@ -152,6 +171,8 @@ export function awardsCeremony(state: GameState, rng: Rng): void {
   // зал славы: оценка ≥ HALL_OF_FAME (антипремия ниже смотрит на ВСЕ игры года)
   const eligible = yearGames.filter((h) => h.score >= CONFIG.HALL_OF_FAME);
   const year = state.year;
+  /** PLAN-58: игры, получившие награду в этой церемонии (множитель продаж — по разу на игру). */
+  const awarded: GameRecord[] = [];
 
   if (eligible.length > 0) {
     const winner = [...eligible].sort((a, b) => b.score - a.score)[0]!;
@@ -161,11 +182,13 @@ export function awardsCeremony(state: GameState, rng: Rng): void {
       state.awards.grand += 1;
       winner.awards.push(`Гран-при ${year}`);
       log(state, `🏆 ГРАН-ПРИ ${year}: «${winner.name}» (+${CONFIG.PRIZE_GRAND}K)!`);
+      awarded.push(winner);
     } else if (winner.score >= CONFIG.HALL_OF_FAME && rng.chance(0.4)) {
       state.money += CONFIG.PRIZE_RUNNER_UP;
       state.awards.runnerUp += 1;
       winner.awards.push(`Второе место ${year}`);
       log(state, `🥈 Второе место ${year}: «${winner.name}» (+${CONFIG.PRIZE_RUNNER_UP}K)`);
+      awarded.push(winner);
     }
 
     // дизайн/музыка
@@ -176,11 +199,23 @@ export function awardsCeremony(state: GameState, rng: Rng): void {
     state.awards.design += 1;
     design.awards.push(`Лучший дизайн ${year}`);
     log(state, `🎨 Лучший дизайн ${year}: «${design.name}» (+${CONFIG.PRIZE_DESIGN}K)`);
+    awarded.push(design);
     const music = [...eligible].sort((a, b) => b.attrs.sound - a.attrs.sound)[0]!;
     state.money += CONFIG.PRIZE_MUSIC;
     state.awards.music += 1;
     music.awards.push(`Лучшая музыка ${year}`);
     log(state, `🎵 Лучшая музыка ${year}: «${music.name}» (+${CONFIG.PRIZE_MUSIC}K)`);
+    awarded.push(music);
+  }
+
+  // PLAN-58: награда = не только приз, но и рост продаж ×1.25 на остаток тиража
+  // (уникальные лауреаты: Гран-при + Дизайн у одной игры — всё равно ×1.25 один раз;
+  //  игры, уже снятые с продаж, множитель не получают — продаж у них больше нет)
+  let boosted = 0;
+  for (const rec of [...new Set(awarded)]) if (awardSalesBoost(state, rec)) boosted++;
+  if (boosted > 0) {
+    const pct = Math.round((CONFIG.AWARD_SALES_MULT - 1) * 100);
+    log(state, `Награды года: продажи лауреатов ×${CONFIG.AWARD_SALES_MULT} (+${pct}% до конца продаж)`);
   }
 
   // аудит-51 01-P2-3 / 05-P3-5: антипремия «Худшая игра года» — релиз с кучей багов (порог 50+,

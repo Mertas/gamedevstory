@@ -49,6 +49,13 @@ describe('buildDecisionPrompt: обсуждение и решение одним
     expect(text).toContain('восторг — «Хит»');
     expect(text).toContain('не повторяйте');
   });
+
+  it('PLAN-58: строка «Рынок» о моде — только когда передана (без неё промпт прежний)', () => {
+    expect(promptText()).not.toContain('Рынок:');
+    const text = promptText({ trend: 'сейчас в моде: Пазл, Настолка; остыли: Викторина' });
+    expect(text).toContain('Рынок: сейчас в моде: Пазл, Настолка; остыли: Викторина.');
+    expect(text).toContain('Мода меняется каждый год');
+  });
 });
 
 describe('parseDecision: план + реплики из одного ответа (16)', () => {

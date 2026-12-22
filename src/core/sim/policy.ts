@@ -6,7 +6,8 @@ import { CONSOLES, GENRES, TYPES } from '../data/db';
 import type { GameState, Staff, StartProjectInput } from '../types';
 import { comboGrade, consoleAvailable, genreById, typeById } from '../systems/dev';
 import { BOOSTER_KEY_JOB, boosterPrice } from '../systems/progression';
-import { annualSalary, licensePrice, projectCost } from '../formulas';
+import { annualSalary, comboMult, licensePrice, projectCost } from '../formulas';
+import { popMult, popularityGrade } from '../../shared/trends';
 import { activeMerchLines, cardPackWait, merchLineUnlocked, merchSlots, merchStartCost, merchWeeklyEst, toggleMerch } from '../systems/franchise';
 import { OWN_CONSOLE_CPUS, OWN_CONSOLE_MEDIA, OWN_CONSOLE_TYPES } from '../../shared/consoles';
 import { rentPerDay } from '../systems/economy';
@@ -509,9 +510,13 @@ interface ComboCandidate {
   typeId: string;
   grade: string;
   cost: number;
+  /** PLAN-58: ожидаемая отдача комбо в ЭТОМ году = COMBO_MULT[grade] × POP_MULT[тренд]. */
+  expected?: number;
 }
 
-// лучшая доступная комбинация: максимум градации (S>A>B), минимум стоимости.
+// лучшая доступная комбинация: максимум градации (S>A>B), внутри градации —
+// максимум ожидаемой отдачи (PLAN-58: тренд популярности жанра × множитель комбо),
+// затем минимум стоимости.
 // AP-04: avoidGenreId — жанр свежего фан-разгрома: не берём его, пока есть альтернатива.
 export function pickBestCombo(
   state: GameState,
@@ -536,6 +541,18 @@ export function pickBestCombo(
 
   const consoleData = bestConsole(state);
   const gradeRank = { S: 0, A: 1, B: 2, C: 3, D: 4, F: 5 };
+  // PLAN-58: ожидаемая отдача комбо = множитель градации × тренд популярности жанра в этом году
+  const expectedOf = (g: { id: string; popularity: string }, grade: string): number =>
+    comboMult(grade as Parameters<typeof comboMult>[0]) * popMult(popularityGrade(g.popularity, g.id, state.year));
+  const better = (cand: ComboCandidate, best: ComboCandidate): boolean => {
+    const cr = gradeRank[cand.grade as keyof typeof gradeRank] ?? 3;
+    const br = gradeRank[best.grade as keyof typeof gradeRank] ?? 3;
+    if (cr !== br) return cr < br; // градация важнее всего
+    const ce = cand.expected ?? 0;
+    const be = best.expected ?? 0;
+    if (Math.abs(ce - be) > 0.005) return ce > be; // PLAN-58: внутри градации — по тренду рынка
+    return cand.cost < best.cost;
+  };
   const search = (avoid: string | null): ComboCandidate | null => {
     let best: ComboCandidate | null = null;
     for (const g of unlockedGenres) {
@@ -549,13 +566,8 @@ export function pickBestCombo(
         // PLAN-57: та же формула, что projectCost (с DEV_COST_SCALE и ростом по году)
         const cost = projectCost(g.costWan, genreLevel, typeLevel, consoleData.costMult, 'normal', state.year);
         if (cost > state.money) continue; // игрок тратит всё, но не больше, чем есть
-        const cand: ComboCandidate = { genreId: g.id, typeId: t.id, grade, cost };
-        if (!best) best = cand;
-        else {
-          const br = gradeRank[best.grade as keyof typeof gradeRank] ?? 3;
-          const cr = gradeRank[grade as keyof typeof gradeRank] ?? 3;
-          if (cr < br || (cr === br && cand.cost < best.cost)) best = cand;
-        }
+        const cand: ComboCandidate = { genreId: g.id, typeId: t.id, grade, cost, expected: expectedOf(g, grade) };
+        if (!best || better(cand, best)) best = cand;
       }
     }
     // fallback: дубль разрешён, если ничего не нашли
@@ -567,10 +579,8 @@ export function pickBestCombo(
           if (grade === 'C') continue;
           const cost = projectCost(g.costWan, 0, 0, consoleData.costMult, 'normal', state.year);
           if (cost > state.money) continue;
-          const cand: ComboCandidate = { genreId: g.id, typeId: t.id, grade, cost };
-          if (!best || gradeRank[cand.grade as keyof typeof gradeRank]! < gradeRank[best.grade as keyof typeof gradeRank]!) {
-            best = cand;
-          }
+          const cand: ComboCandidate = { genreId: g.id, typeId: t.id, grade, cost, expected: expectedOf(g, grade) };
+          if (!best || better(cand, best)) best = cand;
         }
       }
     }

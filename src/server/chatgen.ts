@@ -230,6 +230,7 @@ export function buildDecisionPrompt(ctx: {
   /** AP-04: свежие письма фанатов — после разгрома жанр меняем */ fans?: string;
   /** 16: последние релизы студии — «история», человеческий мотив выбора */ history?: string;
   /** 16: прошлый проект — о чём команда помнит */ lastProject?: string;
+  /** PLAN-58: что сейчас в моде на рынке (человеческими словами, без цифр) */ trend?: string;
 }): LlmMessage[] {
   return [
     {
@@ -256,6 +257,7 @@ export function buildDecisionPrompt(ctx: {
         ctx.lastProject ? `Прошлый проект: ${ctx.lastProject}.` : '',
         ctx.sequel ? `Удачное прошлое (можно сделать продолжение): ${ctx.sequel}.` : '',
         ctx.fans ? `Письма фанатов (свежие): ${ctx.fans}. После разгрома этот жанр не повторяйте — сделайте другой; восторг — можно продолжить удачную линейку.` : '',
+        ctx.trend ? `Рынок: ${ctx.trend}. Мода меняется каждый год — можно поймать волну или идти своим путём.` : '',
         `Очки направления: ${ctx.directionPoints} (сумма direction = ${ctx.directionPoints} — все очки в дело).`,
       ].filter(Boolean).join('\n'),
     },

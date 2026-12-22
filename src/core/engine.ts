@@ -1,7 +1,8 @@
 // Движок: создание игры, тик (день), публичные действия.
 import { CONFIG, type HireMethodId } from './config';
 import { comboKey } from '../shared/rank';
-import { CONSOLES } from './data/db';
+import { CONSOLES, GENRES } from './data/db';
+import { popularityGrade, popularityTrend, popularityValue, TREND_ARROW } from '../shared/trends';
 import { createRng, rngFromState } from './rng';
 import { log } from './log';
 import { SAVE_VERSION } from './migrate';
@@ -470,6 +471,18 @@ export function introSeenAction(state: GameState): void {
 
 // ---- тик ----
 
+/** PLAN-58 «Живой рынок»: строка журнала о моде нового года — какие жанры в фаворе. */
+function logYearTrend(state: GameState): void {
+  const rows = GENRES
+    .map((g) => ({ g, v: popularityValue(g.popularity, g.id, state.year) }))
+    .sort((a, b) => b.v - a.v || (a.g.id < b.g.id ? -1 : 1));
+  if (rows.length === 0) return;
+  const hot = rows.slice(0, 3).map(({ g }) =>
+    `${g.ru ?? g.name} (${popularityGrade(g.popularity, g.id, state.year)} ${TREND_ARROW[popularityTrend(g.popularity, g.id, state.year)]})`);
+  const cold = rows.slice(-2).map(({ g }) => g.ru ?? g.name);
+  log(state, `📈 Тренды рынка, год ${state.year}: в моде ${hot.join(', ')}; остыли: ${cold.join(', ')}`);
+}
+
 export function tick(state: GameState): void {
   const rng = rngFromState(state.rngState, state.seed);
 
@@ -523,7 +536,10 @@ export function tick(state: GameState): void {
   state.fans = Math.max(0, Number.isFinite(state.fans) ? state.fans : 0);
   state.rngState = rng.state;
   state.week += 1;
+  const prevYear = state.year;
   state.year = Math.floor((state.week - 1) / CONFIG.YEAR_LENGTH) + 1;
+  // PLAN-58 «Живой рынок»: с новым годом мода меняется — в журнал строка о том, что в моде
+  if (state.year !== prevYear) logYearTrend(state);
 }
 
 export function advanceWeeks(state: GameState, n: number): void {
