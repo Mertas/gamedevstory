@@ -161,14 +161,24 @@ describe('продажи', () => {
     expect(plan.totalUnits).toBeGreaterThan(500);
     expect(plan.totalUnits).toBeLessThan(5000);
   });
-  it('цена копии растёт с множителем консоли мягко', () => {
+  // PLAN-57: цена растёт логарифмически от мощности платформы (PRICE_LN_MULT),
+  // а не линейно (1+(mult−1)×0.15 — давало ×8.35 на Jupiter 512 и миллиарды за релиз)
+  it('цена копии растёт с множителем консоли логарифмически', () => {
     expect(pricePerCopy(1)).toBeCloseTo(CONFIG.PRICE_BASE);
-    expect(pricePerCopy(30)).toBeCloseTo(CONFIG.PRICE_BASE * (1 + 29 * 0.15));
+    expect(pricePerCopy(30)).toBeCloseTo(CONFIG.PRICE_BASE * (1 + CONFIG.PRICE_LN_MULT * Math.log(30)));
+    expect(pricePerCopy(30)).toBeLessThan(CONFIG.PRICE_BASE * (1 + 29 * 0.15));
+    expect(pricePerCopy(2)).toBeGreaterThan(CONFIG.PRICE_BASE);
   });
-  it('фанаты и хайп усиливают продажи', () => {
+  // PLAN-57: salesPlan насыщает долю владельцев консоли (SALES_ATTACH_CAP): фанаты+хайп
+  // усиливают продажи, но не более чем в ~1.5 раза — раньше было «больше чем в 2 раза»
+  it('фанаты и хайп усиливают продажи, но доля рынка насыщается', () => {
     const base = salesPlan({ installBase: 500, score: 20, combo: 'C', pop: 'B', fans: 0, fame: 10, hype: 10, sequel: false, consoleMult: 1, releaseWeek: 1 });
     const fans = salesPlan({ installBase: 500, score: 20, combo: 'C', pop: 'B', fans: 5000, fame: 90, hype: 90, sequel: false, consoleMult: 1, releaseWeek: 1 });
-    expect(fans.totalUnits).toBeGreaterThan(base.totalUnits * 2);
+    expect(fans.totalUnits).toBeGreaterThan(base.totalUnits * 1.5);
+    // потолок attach rate: даже с огромной базой и топ-оценкой доля владельцев ≤ cap
+    const huge = salesPlan({ installBase: 10000, score: 100, combo: 'S', pop: 'A', fans: 1_000_000, fame: 200, hype: 200, sequel: true, consoleMult: 50, releaseWeek: 1 });
+    expect(huge.totalUnits).toBeLessThanOrEqual(Math.round(10000 * CONFIG.SALES_ATTACH_CAP) + 1);
+    expect(pricePerCopy(50)).toBeCloseTo(CONFIG.PRICE_BASE * (1 + CONFIG.PRICE_LN_MULT * Math.log(50)));
   });
 });
 

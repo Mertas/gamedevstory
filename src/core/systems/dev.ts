@@ -5,7 +5,7 @@ import { COMBO_GRADES, CONSOLES, GENRES, GENRE_ORDER, MESSAGES, TYPES } from '..
 import type { ConsoleData } from '../data/schema';
 import { log } from '../log';
 import {
-  debugRate, distributePoints, judgeScore, projectCost, reviewTotal, spreadScores,
+  cappedPointGain, debugRate, distributePoints, judgeScore, projectCost, reviewTotal, spreadScores,
   salesPlan, weeklyPoints,
 } from '../formulas';
 import type { Rng } from '../rng';
@@ -105,7 +105,7 @@ export function startProject(state: GameState, input: StartProjectInput): Action
   const cost = projectCost(
     genre.costWan, state.genreLevels[genre.id] ?? 0,
     state.typeLevels[type.id] ?? 0,
-    consoleData.costMult, input.mode,
+    consoleData.costMult, input.mode, state.year,
   );
   if (state.money < cost) return { ok: false, error: `Не хватает денег (нужно ${Math.round(cost)}K)` };
   state.money -= cost;
@@ -210,8 +210,9 @@ export function devTick(state: GameState, rng: Rng): void {
   const weekly = weeklyPoints(contributors, game.mode, genreLevel);
   const daily = weekly / 7; // тик = день
   const gain = distributePoints(daily, game.direction, DIRECTION_WEIGHTS);
+  // PLAN-57: мягкий потолок очков проекта (рецензии насыщаются на ~2000 в атрибуте)
   for (const k of ['fun', 'creativity', 'graphics', 'sound'] as const) {
-    game.points[k] += gain[k];
+    game.points[k] += cappedPointGain(game.points[k], gain[k]);
   }
 
   // вклад по сотрудникам (для анимации в UI): доля каждого в приросте атрибута
@@ -559,7 +560,7 @@ export function resolveBoost(state: GameState, rng: Rng, accept: boolean, amount
     const gainHi = Math.max(gainLo, Math.round(sumAll * CONFIG.BOOST_GAIN_PCT[1]));
     const gain = rng.int(gainLo, gainHi);
     const key = st ? bestAttr(st) : 'fun';
-    game.points[key] += gain;
+    game.points[key] += cappedPointGain(game.points[key], gain);
     game.hype += CONFIG.BOOST_HYPE_GAIN; // успех повышает ожидания — продажи при релизе
     log(state, `${st?.name ?? 'Сотрудник'} улучшил игру: +${gain} ${key}`);
     state.pendingEvent = {

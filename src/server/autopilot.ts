@@ -260,6 +260,16 @@ export function policySteps(journal: PolicyAction[], state: GameState): Autopilo
       const name = state.staff.find((s) => s.id === a.staffId)?.name ?? 'сотрудника';
       steps.push({ kind: 'select', target: 'booster-staff', value: a.staffId, label: `Бустер — ${name}` });
       steps.push({ kind: 'click', target: `booster-use-${a.boosterType}`, label: 'Применяю бустер', quick: true });
+    } else if (a.type === 'merch') {
+      // PLAN-57: медиа-империя — линия мерча в «Империи» (ключ франшизы = genre-type)
+      openApp('empire');
+      steps.push({ kind: 'click', target: `empire-merch-${a.key}`, label: `Линия мерча: ${a.line}`, quick: true });
+    } else if (a.type === 'cardpack') {
+      openApp('empire');
+      steps.push({ kind: 'click', target: `empire-pack-${a.key}`, label: 'Вскрываю пак карточек', quick: true });
+    } else if (a.type === 'ownConsole') {
+      openApp('hardware');
+      steps.push({ kind: 'click', target: 'own-console-start', label: 'Начинаю свою консоль', quick: true });
     }
   }
   return steps;

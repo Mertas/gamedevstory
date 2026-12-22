@@ -1,7 +1,7 @@
 // Система персонала: стартовая команда, найм, увольнение, зарплаты, POWER.
 import { CONFIG, type HireMethodId } from '../config';
 import { STAFF } from '../data/db';
-import { salaryWithLevels } from '../formulas';
+import { annualSalary } from '../formulas';
 import { detachChildren, syncOfficeLevel } from './hierarchy';
 import { log } from '../log';
 import type { Rng } from '../rng';
@@ -244,7 +244,8 @@ export function fireStaff(state: GameState, staffId: string): ActionResult {
 // рост +20% только за повышения уровня ПОСЛЕ найма (уровни из данных уже в базовой зарплате)
 export function paySalaries(state: GameState): void {
   if (state.year === 1 && CONFIG.FIRST_YEAR_FREE) return;
-  const total = state.staff.reduce((a, s) => a + salaryWithLevels(s.salary, s.levelUps), 0);
+  // PLAN-57: зарплата растёт и с уровнями, и с годом студии (annualSalary)
+  const total = state.staff.reduce((a, s) => a + annualSalary(s.salary, s.levelUps, state.year), 0);
   if (state.money >= total) {
     state.money -= total;
     log(state, `Выплачены зарплаты: ${Math.round(total)}K`);

@@ -7,6 +7,7 @@ import { effectiveStats, nextSeatPrice } from '../../../core/systems/hierarchy';
 import { useWindows } from '../../wm';
 import { staffWinId } from './StaffWindow';
 import { fmtK } from '../../../shared/nums';
+import { annualSalary } from '../../../core/formulas';
 
 export function TeamTab() {
   const game = useGame();
@@ -50,7 +51,7 @@ export function TeamTab() {
                 {cell(st.stats.graphics, e.graphics)}
                 {cell(st.stats.sound, e.sound)}
                 <td>{st.power}/{st.maxPower}</td>
-                <td>{fmtK(st.salary * Math.pow(1.2, st.levelUps))}</td>
+                <td>{fmtK(annualSalary(st.salary, st.levelUps, game.year))}</td>
                 <td>
                   {price && lv < 5 && (
                     <button className="w95-btn" disabled={game.research < price} data-autopilot={`lvl-${st.id}`} onClick={() => actionLevelUp(st.id)} title={`${price} PR`}>

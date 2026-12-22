@@ -3,7 +3,7 @@
 // обучение (включая авто «до максимума»), отпуск, история профессий/обучения, персона.
 import { useState } from 'react';
 import { CONFIG } from '../../../core/config';
-import { fatigueMult } from '../../../core/formulas';
+import { annualSalary, fatigueMult } from '../../../core/formulas';
 import { CAREER_LABELS, CAREER_ORDER } from '../../careers';
 import { AV, StaffAvatar } from '../../StaffAvatar';
 import { actionApplyCareerManual, actionFire, actionLevelUp, actionPartnerBuyout, actionPartnerRent, actionRestStaff, actionTrain, actionTrainToMax, useGame, useMeta } from '../../store';
@@ -41,8 +41,8 @@ export function StaffWindow({ winId }: { winId: string }) {
 
   const lv = s.careers[s.activeCareer] ?? 0;
   const price = CONFIG.LEVEL_PR[s.activeCareer]?.[lv - 1];
-  const salaryNow = s.salary * Math.pow(1.2, s.levelUps);
-  const salaryNext = salaryNow * 1.2;
+  const salaryNow = annualSalary(s.salary, s.levelUps, game.year);
+  const salaryNext = annualSalary(s.salary, s.levelUps + 1, game.year);
   const persona = s.persona ?? meta.staff?.find((m) => m.id === s.id)?.persona ?? null; // PLAN-48: у ГГ — свой характер
   // PLAN-48: роли ГГ и партнёра
   const isHero = !!s.hero;

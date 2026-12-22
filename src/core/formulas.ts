@@ -16,15 +16,21 @@ function typeCostK(defaultCost: number, level: number): number {
   return defaultCost * CONFIG.TYPE_LV_COST_MULT(level);
 }
 
+/** PLAN-57: множитель роста стоимости разработки по году студии (1 — первый год). */
+export function devCostYearMult(year = 1): number {
+  return Math.max(1, 1 + CONFIG.DEV_COST_YEAR_GROWTH * (year - 1));
+}
+
 export function projectCost(
   genreCostWan: number,
   genreLevel: number,
   typeLevel: number,
   consoleMult: number,
   mode: Mode,
+  year = 1,
 ): number {
   const base = genreCostK(genreCostWan, genreLevel) + typeCostK(CONFIG.TYPE_COST_DEFAULT, typeLevel);
-  return base * consoleMult * CONFIG.MODE[mode].cost * CONFIG.DEV_COST_SCALE;
+  return base * consoleMult * CONFIG.MODE[mode].cost * CONFIG.DEV_COST_SCALE * devCostYearMult(year);
 }
 
 /** Разбор стоимости проекта — те же слагаемые/множители, что в projectCost (для показа в мастере). */
@@ -39,6 +45,7 @@ export interface ProjectCostBreakdown {
   consoleMult: number;
   modeCost: number;
   scale: number;
+  yearMult: number;
   total: number;
 }
 
@@ -48,6 +55,7 @@ export function projectCostBreakdown(
   typeLevel: number,
   consoleMult: number,
   mode: Mode,
+  year = 1,
 ): ProjectCostBreakdown {
   const genreBaseK = genreCostWan * 0.1;
   const genreLvMult = CONFIG.GENRE_LV_COST_MULT(genreLevel);
@@ -58,7 +66,8 @@ export function projectCostBreakdown(
   const baseK = genreK + typeK;
   const modeCost = CONFIG.MODE[mode].cost;
   const scale = CONFIG.DEV_COST_SCALE;
-  return { genreBaseK, genreLvMult, genreK, typeBaseK, typeLvMult, typeK, baseK, consoleMult, modeCost, scale, total: baseK * consoleMult * modeCost * scale };
+  const yearMult = devCostYearMult(year);
+  return { genreBaseK, genreLvMult, genreK, typeBaseK, typeLvMult, typeK, baseK, consoleMult, modeCost, scale, yearMult, total: baseK * consoleMult * modeCost * scale * yearMult };
 }
 
 // ---------- 2.2 недельный прогресс ----------
@@ -110,6 +119,22 @@ export function distributePoints(
   return out;
 }
 
+/**
+ * PLAN-57: мягкий потолок очков проекта. До колена GAIN_POINT_KNEE очки копятся как раньше,
+ * дальше — только доля GAIN_POINT_TAIL, и не выше GAIN_POINT_CAP: рецензии насыщаются на
+ * ~2000 в атрибуте (REVIEW_DIV 892), а поздняя команда копила 4000–5000 «в никуда».
+ * gain — сколько очков добавилось бы без потолка; было — сколько уже есть.
+ */
+export function cappedPointGain(before: number, gain: number): number {
+  if (gain <= 0) return gain;
+  const cap = CONFIG.GAIN_POINT_CAP;
+  const knee = CONFIG.GAIN_POINT_KNEE;
+  if (before >= cap) return 0;
+  let g = gain;
+  if (before > knee) g *= CONFIG.GAIN_POINT_TAIL;
+  return Math.max(0, Math.min(g, cap - before));
+}
+
 // ---------- баги ----------
 /** Справочная оценка суммарных багов за проект по калибровке (от стоимости). Фактические баги в партии копятся от очков — systems/dev.ts (аудит-51 01-P2-12). */
 export function totalBugs(costK: number, mode: Mode, combo: ComboGrade): number {
@@ -158,8 +183,18 @@ export function spreadScores(scores: readonly number[], rng: Rng): number[] {
 
 // ---------- продажи (09 §5) ----------
 // цена за копию в $; units в K (тыс.), revenue в K: units_K × price_$
+/**
+ * PLAN-57: цена лицензии растёт с годом студии (механика против поздней инфляции —
+ * письмо лаборатории: «дорожающие лицензии»). База — licenseCost из данных платформы.
+ */
+export function licensePrice(baseCost: number, year = 1): number {
+  if (baseCost <= 0) return 0;
+  return Math.round(baseCost * Math.pow(CONFIG.LICENSE_YEAR_GROWTH, Math.max(0, year - 1)));
+}
+
+/** PLAN-57: цена копии — логарифм от мощности платформы (см. CONFIG.PRICE_LN_MULT). */
 export function pricePerCopy(consoleMult: number): number {
-  return CONFIG.PRICE_BASE * (1 + (consoleMult - 1) * CONFIG.PRICE_MULT_SOFT);
+  return CONFIG.PRICE_BASE * (1 + CONFIG.PRICE_LN_MULT * Math.log(Math.max(1, consoleMult)));
 }
 
 export function comboMult(grade: ComboGrade): number {
@@ -311,7 +346,12 @@ export function salesPlan(input: SalesPlanInput): SalesPlan {
     fanMult(input.fans) *
     hypeMult(input.fame, input.hype) *
     (input.sequel ? CONFIG.SEQUEL_MULT : 1);
-  const totalUnits = input.installBase * CONFIG.SALES_BASE_RATE * share;
+  // PLAN-57: attach rate (доля владельцев консоли) насыщается мягко: спрос не может
+  // съесть больше SALES_ATTACH_CAP базы, а к нему подходит экспоненциально
+  const want = CONFIG.SALES_BASE_RATE * share;
+  const cap = CONFIG.SALES_ATTACH_CAP;
+  const attach = cap > 0 ? cap * (1 - Math.exp(-want / cap)) : want;
+  const totalUnits = input.installBase * attach;
   const price = pricePerCopy(input.consoleMult);
   const weeks: { week: number; units: number; revenue: number; unitsF: number }[] = [];
   let totalRevenue = 0;
@@ -330,8 +370,13 @@ export function salesPlan(input: SalesPlanInput): SalesPlan {
   return { weeks, totalUnits: Math.round(totalUnits), totalRevenue: Math.round(totalRevenue) };
 }
 
-// ---------- найм: зарплата с уровнями (+20%/уровень после найма) ----------
+// ---------- найм: зарплата с уровнями (+20%/уровень после найма) и годом студии ----------
 export function salaryWithLevels(baseSalary: number, levelUps: number): number {
   return baseSalary * Math.pow(1.2, levelUps);
+}
+
+/** PLAN-57: полная годовая зарплата — база × уровни × рост по году студии. */
+export function annualSalary(baseSalary: number, levelUps: number, year = 1): number {
+  return salaryWithLevels(baseSalary, levelUps) * Math.pow(CONFIG.SALARY_YEAR_GROWTH, Math.max(0, year - 1));
 }
 

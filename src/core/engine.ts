@@ -5,6 +5,7 @@ import { CONSOLES } from './data/db';
 import { createRng, rngFromState } from './rng';
 import { log } from './log';
 import { SAVE_VERSION } from './migrate';
+import { licensePrice } from './formulas';
 import type { ActionResult, DirectionAxis, GamedexOption, GameState, MerchBudgetId, MerchLineId, StartProjectInput } from './types';
 import { minigameClosedOutcome, minigameOutcome, minigameTitle } from '../shared/minigames';
 import { gform } from '../shared/gender';
@@ -31,6 +32,7 @@ import { resolveStory, tickStory } from './systems/story';
 import { resolveSaga, tickSaga } from './systems/saga';
 import { resolveFinale, tickFinale } from './systems/finale';
 import { flushEventQueue } from './events';
+import { tickRent } from './systems/economy';
 import { ackCardPack, openCardPack, tickFranchises, tickMerch, toggleMerch } from './systems/franchise';
 import { acceptTvOffer, declineTvOffer, deferTvOffer, resolveTvResult, tickTv } from './systems/tv';
 import type { HeroSetup } from '../shared/hero';
@@ -230,10 +232,12 @@ export function buyLicenseAction(state: GameState, consoleId: string): { ok: boo
   if (cs.licensed) return { ok: false, error: 'Уже куплена' };
   if (cs.availableAtWeek === null || cs.availableAtWeek > state.week) return { ok: false, error: 'Консоль ещё не вышла' };
   if (cs.removedAtWeek !== null && cs.removedAtWeek <= state.week) return { ok: false, error: 'Консоль снята с производства' };
-  if (state.money < c.licenseCost) return { ok: false, error: `Не хватает денег (нужно ${c.licenseCost}K)` };
-  state.money -= c.licenseCost;
+  // PLAN-57: лицензии дорожают с годом студии
+  const price = licensePrice(c.licenseCost, state.year);
+  if (state.money < price) return { ok: false, error: `Не хватает денег (нужно ${price}K)` };
+  state.money -= price;
   cs.licensed = true;
-  log(state, `Куплена лицензия на «${c.name}» (${c.licenseCost}K)`);
+  log(state, `Куплена лицензия на «${c.name}» (${price}K)`);
   return { ok: true };
 }
 
@@ -489,6 +493,7 @@ export function tick(state: GameState): void {
   consoleEvents(state);
   tryUnlockEventConsoles(state);
   fanDecay(state);
+  tickRent(state); // PLAN-57: аренда офиса — постоянный расход, растёт с годом
 
   // 4. календарь (1 день = 1 тик; год = 365 дней, старт 1 апреля 1985)
   const dayInYear = ((state.week - 1) % CONFIG.YEAR_LENGTH) + 1;
