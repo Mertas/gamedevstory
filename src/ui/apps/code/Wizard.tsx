@@ -127,6 +127,7 @@ export function ProjectWizard() {
         game.typeLevels[type.id] ?? 0,
         consoleData.costMult,
         mode,
+        game.year,
       )
     : null;
   const cost = costBd ? costBd.total : 0;
@@ -447,7 +448,7 @@ export function ProjectWizard() {
                   <b>Из чего складывается стоимость:</b>
                   <div>Жанр «{genre!.ru}»: база {fmtK1(costBd.genreBaseK)}, уровень {game.genreLevels[genre!.id] ?? 0} → {fmtMult(costBd.genreLvMult)} = {fmtK1(costBd.genreK)}</div>
                   <div>Тип «{type!.nameRu ?? type!.name}»: база {fmtK1(costBd.typeBaseK)}, уровень {game.typeLevels[type!.id] ?? 0} → {fmtMult(costBd.typeLvMult)} = {fmtK1(costBd.typeK)}</div>
-                  <div>Платформа «{consoleData!.name}»: {fmtMult(costBd.consoleMult)} · режим «{MODES.find((m) => m.id === mode)?.label}»: {fmtMult(costBd.modeCost)} · масштаб баланса: {fmtMult(costBd.scale)}</div>
+                  <div>Платформа «{consoleData!.name}»: {fmtMult(costBd.consoleMult)} · режим «{MODES.find((m) => m.id === mode)?.label}»: {fmtMult(costBd.modeCost)} · масштаб баланса: {fmtMult(costBd.scale)} · год студии {game.year}: ×{fmtMult(costBd.yearMult)}</div>
                   <div>Итого: ({fmtK1(costBd.genreK)} + {fmtK1(costBd.typeK)}) {fmtMult(costBd.consoleMult)} {fmtMult(costBd.modeCost)} {fmtMult(costBd.scale)} = <b>{fmtK1(costBd.total)}</b></div>
                 </div>
               )}

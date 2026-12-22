@@ -4,6 +4,7 @@ import { OwnConsolePanel } from './OwnConsole';
 import { fmtK } from '../../../shared/nums';
 import { consoleRu, dateToDay, EVENT_CONSOLE_REQ } from '../../../shared/consoles';
 import { allConsoles, dateLabel } from '../../../shared/meta';
+import { licensePrice } from '../../../core/formulas';
 
 /** копии: units в тысячах → «6.1M» / «74K» (как в окне продаж) */
 function unitsLabel(units: number): string {
@@ -39,6 +40,8 @@ export function HardwareApp() {
             let status = <span className="w95-hint">недоступна</span>;
             let buyDisabled = true;
             let buyTitle = '';
+            // PLAN-57: цена лицензии растёт с годом студии
+            const licPrice = c.licenseCost > 0 ? licensePrice(c.licenseCost, game.year) : 0;
             if (retired && !isOwn) {
               status = (
                 <>
@@ -55,8 +58,8 @@ export function HardwareApp() {
               const day = dateToDay(c.unlock as [number, number, number]);
               if (day <= game.week) {
                 status = <>доступна</>;
-                buyDisabled = game.money < c.licenseCost;
-                buyTitle = buyDisabled ? `Нужно ${fmtK(c.licenseCost)}` : `Купить за ${fmtK(c.licenseCost)}`;
+                buyDisabled = game.money < licPrice;
+                buyTitle = buyDisabled ? `Нужно ${fmtK(licPrice)}` : `Купить за ${fmtK(licPrice)}`;
               } else {
                 status = <>🕐 появится <b>{dateLabel(day)}</b> (через {weeksLeft(day - game.week)} нед.)</>;
               }
@@ -65,8 +68,8 @@ export function HardwareApp() {
               const req = EVENT_CONSOLE_REQ[c.id];
               if (cs.availableAtWeek !== null) {
                 status = <>доступна</>;
-                buyDisabled = game.money < c.licenseCost;
-                buyTitle = buyDisabled ? `Нужно ${fmtK(c.licenseCost)}` : `Купить за ${fmtK(c.licenseCost)}`;
+                buyDisabled = game.money < licPrice;
+                buyTitle = buyDisabled ? `Нужно ${fmtK(licPrice)}` : `Купить за ${fmtK(licPrice)}`;
               } else if (req) {
                 const need: string[] = [`Гран-при ${game.awards.grand}/${req.grand}`];
                 if (req.units) need.push(`лучшая игра ${unitsLabel(bestUnits)}/${unitsLabel(req.units)}`);
@@ -88,7 +91,7 @@ export function HardwareApp() {
                   )}
                 </td>
                 <td>{fmtK(cs.base)}</td>
-                <td>{isOwn ? '—' : c.licenseCost === 0 ? 'бесплатно' : fmtK(c.licenseCost)}</td>
+                <td>{isOwn ? '—' : c.licenseCost === 0 ? 'бесплатно' : fmtK(licPrice)}</td>
                 <td>
                   {!cs.licensed && (
                     <button

@@ -240,7 +240,11 @@ export function openCardPack(state: GameState, key: string, rng: Rng): ActionRes
     // на карте — игра серии (случайная из вышедших): у коллекции есть имена
     const rel = f.releases.length > 0 ? f.releases[rng.int(0, f.releases.length - 1)] : undefined;
     cards.push({ rarity, name: rel?.name ?? f.name });
-    gained += Math.max(Math.round(state.fans * row.fansPct), row.fansMin);
+    // PLAN-57: фанаты пака — от СИЛЫ БРЕНДА франшизы, а не от текущей фанбазы.
+    // Раньше fansPct × state.fans давал +9% фанатов за пак каждые 13 недель; при 4
+    // франшизах это экспонента (70K → 25 млрд фанатов к 21-му году). Теперь потолок
+    // задан fansMin карты: бренд 100 даёт ×1.5 базового значения карты.
+    gained += Math.round(row.fansMin * (0.5 + f.brand / 100));
     brand += row.brand;
   }
   state.fans += gained;

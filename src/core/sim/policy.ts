@@ -6,7 +6,10 @@ import { CONSOLES, GENRES, TYPES } from '../data/db';
 import type { GameState, Staff, StartProjectInput } from '../types';
 import { comboGrade, consoleAvailable, genreById, typeById } from '../systems/dev';
 import { BOOSTER_KEY_JOB, boosterPrice } from '../systems/progression';
-import { salaryWithLevels } from '../formulas';
+import { annualSalary, licensePrice, projectCost } from '../formulas';
+import { activeMerchLines, cardPackWait, merchLineUnlocked, merchSlots, merchStartCost, merchWeeklyEst, toggleMerch } from '../systems/franchise';
+import { OWN_CONSOLE_CPUS, OWN_CONSOLE_MEDIA, OWN_CONSOLE_TYPES } from '../../shared/consoles';
+import { rentPerDay } from '../systems/economy';
 import { candidateBand } from '../systems/staff';
 import { buySeat, nextSeatPrice } from '../systems/hierarchy';
 import { SAGA_NODES } from '../../shared/saga-data';
@@ -17,10 +20,10 @@ import { hasTraining } from '../../shared/rules';
 import { DIRECTION_AXIS_MAX, topUpDirection } from '../../shared/autopilot';
 import { STORY_ARCS } from '../../shared/storylines';
 import {
-  applyBoosterAction, buyAdAction, buyBoosterAction, dismissSalesmanAction, fireAction, searchAction,
-  hireFromSearchAction, levelUpAction,
+  acceptTvAction, applyBoosterAction, buyAdAction, buyBoosterAction, closeTvResultAction, dismissSalesmanAction,
+  fireAction, searchAction, hireFromSearchAction, levelUpAction,
   releaseAction, resolveBoostAction, resolveEventAction, resolveFinaleAction, resolveGamedexAction, resolveSagaAction, resolveStoryAction,
-  skipMinigame, startProjectAction, trainAction,
+  openCardPackAction, skipMinigame, startOwnConsoleAction, startProjectAction, trainAction,
 } from '../engine';
 
 export interface PolicyStats {
@@ -45,7 +48,11 @@ export type PolicyAction =
   | { type: 'fire'; staffId: string; name?: string }
   | { type: 'seat'; price: number }
   | { type: 'license'; consoleId: string }
-  | { type: 'booster'; boosterType: string; staffId: string };
+  | { type: 'booster'; boosterType: string; staffId: string }
+  // PLAN-57: автопилот наконец пользуется медиа-империей (раньше не трогал вовсе)
+  | { type: 'merch'; key: string; line: string }
+  | { type: 'cardpack'; key: string }
+  | { type: 'ownConsole' };
 
 export interface ScriptedPlayer {
   turn(state: GameState, stats: PolicyStats, journal?: PolicyAction[]): void;
@@ -105,10 +112,21 @@ export function resolvePendingEvent(state: GameState, stats: PolicyStats, journa
         buyBoosterForAutopilot(state, journal);
         if (state.pendingEvent?.type === 'salesman') dismissSalesmanAction(state);
       }
+      // PLAN-52 M2b: телевидение — «разумный игрок» принимает сериал по сильной франшизе
+      // (деньги и фанаты в эфире перекрывают каннибализацию продаж) и закрывает итоги сезона
+      if (state.pendingEvent?.type === 'tv') {
+        if (state.pendingEvent.stage === 'result') {
+          closeTvResultAction(state);
+        } else {
+          const res = acceptTvAction(state);
+          if (!res.ok) closeTvResultAction(state); // предложение устарело/франшизы нет — снимаем попап
+        }
+      }
       // Gamedex: лучший доступный стенд (запас 300K на зарплаты), нет денег — не участвуем
       if (state.pendingEvent?.type === 'gamedex') {
+        const gdReserve = Math.round(discretionReserve(state) * 0.5);
         const afford = (Object.entries(CONFIG.GAMEDEX_OPTIONS) as Array<[keyof typeof CONFIG.GAMEDEX_OPTIONS, (typeof CONFIG.GAMEDEX_OPTIONS)[keyof typeof CONFIG.GAMEDEX_OPTIONS]]>)
-          .filter(([id, o]) => id !== 'none' && state.money >= o.cost + 300)
+          .filter(([id, o]) => id !== 'none' && state.money >= o.cost + gdReserve)
           .sort((a, b) => b[1].cost - a[1].cost);
         resolveGamedexAction(state, afford[0] ? afford[0][0] : 'none');
       }
@@ -141,7 +159,7 @@ export function createPlayer(opts: PlayerOptions = {}): ScriptedPlayer {
           const lv = s.careers[s.activeCareer] ?? 0;
           if (lv >= 5) continue;
           const price = CONFIG.LEVEL_PR[s.activeCareer]?.[lv - 1];
-          if (price && state.research >= price && price <= 55) {
+          if (price && state.research >= price) { // PLAN-57: тратим PR на все доступные уровни
             const res = levelUpAction(state, s.id);
             if (res.ok) journal?.push({ type: 'levelup', staffId: s.id });
             break;
@@ -149,13 +167,22 @@ export function createPlayer(opts: PlayerOptions = {}): ScriptedPlayer {
         }
       }
 
-      // M3: обучение — дешёвые тренинги при деньгах и POWER
-      if (state.money > 200 && state.week % 28 === 0) { // раз в 4 недели
+      // M3: обучение — дешёвые тренинги при деньгах и POWER (PLAN-57: не в ущерб зарплатам)
+      const trainReserve = Math.round(payroll(state));
+      if (state.money > trainReserve + 200 && state.week % 28 === 0) { // раз в 4 недели
         const s = [...state.staff].sort((a, b) => b.power - a.power)[0];
-        if (s && s.power >= 2 && state.money > 100) {
-          // pinball (анлок Mahjong) раз в 12 недель, иначе anime
-          const wantPinball = !hasTraining(state.unlockedTrainings, 'pinball') && state.week % 84 === 0;
-          const t = TRAININGS.find((x) => x.id === (wantPinball ? 7 : 4));
+        if (s && s.power >= 2) {
+          // PLAN-57: pinball (анлок Mahjong) раз в 12 недель, иначе лучший доступный по офису
+          // и силам тренинг (раньше автопилот знал только anime и pinball)
+          const wantPinball = !hasTraining(state.unlockedTrainings, 'pinball') && state.week % 84 === 0 && s.power >= 5;
+          // PLAN-57: тренинг позволен, только если он не съедает больше ~10% кассы сверх резерва
+          // (иначе ранняя игра тратила на обучение больше, чем на разработку)
+          const freeCash = state.money - trainReserve;
+          const pool = TRAININGS
+            .filter((x) => state.officeLevel >= (x.office ?? 1) && s.power >= (x.power ?? 0))
+            .filter((x) => (x.costWan ?? 0) / 10 <= freeCash * 0.1)
+            .sort((a, b) => (b.power ?? 0) - (a.power ?? 0));
+          const t = wantPinball ? TRAININGS.find((x) => x.id === 7) : pool[0];
           if (t) {
             const res = trainAction(state, s.id, t.id);
             if (res.ok) journal?.push({ type: 'train', staffId: s.id, trainingId: t.id });
@@ -163,13 +190,33 @@ export function createPlayer(opts: PlayerOptions = {}): ScriptedPlayer {
         }
       }
 
-      // M4: реклама — доступный тип (по деньгам/офису/не исчерпан), не чаще раза в неделю
-      if (state.money > 800 && state.activeGame && state.activeGame.phase !== 'released' && state.week % 7 === 0) {
+      // M4: реклама — доступный тип (по деньгам/офису/не исчерпан), не чаще раза в неделю.
+      // PLAN-57: реклама полезна, только пока fanMult растёт и прирост фанатов стоит
+      // своих денег. Поздняя игра: 3–10M K за +3K фанатов при уже насыщенном fanMult —
+      // это чистый минус в кассу (автопилот жёг на этом 20–33M K в год).
+      const fmOf = (f: number): number => Math.min(CONFIG.FAN_MULT_CAP, 1 + Math.log10(1 + Math.max(0, f) / CONFIG.FAN_MULT_DIV));
+      const fmNow = fmOf(state.fans);
+      const lastRev = state.history.length ? state.history[state.history.length - 1]!.revenue : 0;
+      const adGain = (a: (typeof ADS)[number]): number => {
+        const cap = CONFIG.AD_FAN_CAPS[a.id] ?? 0;
+        const acc = state.adFansGained[a.id] ?? 0;
+        return acc >= cap ? 0 : Math.min(Math.round((cap - acc) * CONFIG.AD_FAN_GROWTH + CONFIG.AD_FAN_MIN), cap - acc);
+      };
+      const adWorth = (a: (typeof ADS)[number]): boolean => {
+        const gain = adGain(a);
+        if (gain <= 0) return false;
+        const cost = (a.costWan ?? 0) / 10;
+        // оценка прироста выручки следующего релиза: последняя выручка × рост fanMult
+        const revGain = lastRev * ((fmOf(state.fans + gain) - fmNow) / fmNow);
+        return revGain >= cost * 2;
+      };
+      if (fmNow < CONFIG.FAN_MULT_CAP - 0.001 && state.money > 800 && state.activeGame && state.activeGame.phase !== 'released' && state.week % 7 === 0) {
         const ad = ADS.find(
           (a) =>
             state.officeLevel >= (a.office ?? 1) &&
             (state.adFansGained[a.id] ?? 0) < (CONFIG.AD_FAN_CAPS[a.id] ?? 0) &&
-            state.money > (a.costWan ?? 0) / 10 + 300,
+            state.money > (a.costWan ?? 0) / 10 + 300 &&
+            adWorth(a),
         );
         if (ad) {
           const res = buyAdAction(state, ad.id);
@@ -177,15 +224,18 @@ export function createPlayer(opts: PlayerOptions = {}): ScriptedPlayer {
         }
       }
 
-      // AP-06: лицензии — всё поступившее в продажу, по одной за ход, с резервом 800K
-      // на жизнь (раньше — только Microx SX; она остаётся первой как самая дешёвая)
-      if (state.money > 1500) {
+      // AP-06: лицензии — всё поступившее в продажу, по одной за ход.
+      // PLAN-57: резерв — годовой фонд зарплат (раньше 800K): иначе автопилот покупал
+      // 3–4 дорогие лицензии подряд (12–50M K) и касса уходила в минус к марту.
+      const licReserve = discretionReserve(state);
+      if (state.money > licReserve + 500) {
         const next = CONSOLES.filter((c) => {
           const cs = state.consoles[c.id];
+          const price = licensePrice(c.licenseCost, state.year); // PLAN-57: лицензии дорожают с годом
           return !!cs && !cs.licensed && c.licenseCost > 0
             && consoleAvailable(state, c.id)
-            && state.money - c.licenseCost >= 800;
-        }).sort((a, b) => a.licenseCost - b.licenseCost)[0];
+            && state.money - price >= licReserve;
+        }).sort((a, b) => licensePrice(a.licenseCost, state.year) - licensePrice(b.licenseCost, state.year))[0];
         if (next && buyLicenseSafe(state, next.id)) {
           stats.licenses++;
           journal?.push({ type: 'license', consoleId: next.id });
@@ -197,6 +247,10 @@ export function createPlayer(opts: PlayerOptions = {}): ScriptedPlayer {
       // увольнение — только на замену (офис полон и кандидат заметно сильнее). Найм — ПОСЛЕ
       // лицензий: без консоли студия не работает, а лицензия дешевле и важнее (тест AP-06).
       hireAndFire(state, stats, journal, turnedDown);
+
+      // PLAN-57: медиа-империя — мерч, паки карточек, своя консоль (раньше автопилот
+      // не трогал эти механики вовсе, и они были мёртвыми в баланс-тестах)
+      mediaEmpire(state, journal);
 
       // проект
       if (!state.activeGame) {
@@ -245,12 +299,33 @@ export function staffScore(state: GameState, stats: Record<StatKey, number>): nu
  *  Живой случай: 8 нанятых с фондом 3.06M против 1.4M в кассе — студия обнулилась
  *  на конец марта (день зарплат). Резерв найма = фонд (не меньше 500K — старт игры). */
 function payroll(state: GameState): number {
-  return state.staff.reduce((a, s) => a + salaryWithLevels(s.salary, s.levelUps), 0);
+  return state.staff.reduce((a, s) => a + annualSalary(s.salary, s.levelUps, state.year), 0);
 }
 
 /** Резерв на жизнь: годовой фонд зарплат студии, но не меньше 500K (начало игры). */
 function hireReserve(state: GameState): number {
   return Math.max(500, Math.round(payroll(state)));
+}
+
+/** PLAN-57: резерв для найма/поиска — полный годовой расход (зарплаты + аренда). */
+function hireFullReserve(state: GameState): number {
+  return Math.max(500, Math.round(payroll(state) * 1.2 + rentPerDay(state) * 365 * 2));
+}
+
+/**
+ * PLAN-57: резерв для НЕобязательных трат (лицензии, бустеры, Gamedex, места, мерч).
+ * Выручка приходит пиками (релиз), а расходы — ровным потоком (зарплаты, аренда);
+ * без подушки автопилот тратил весь всплеск и банкротился на следующем флопе.
+ * Резерв = годовой фонд зарплат × 1.2 + годовая аренда × 2, НО не меньше годовой
+ * выручки продаж за последние 52 недели — иначе в «плохие» годы подушка таяла вместе
+ * с фондом зарплат, и на пике автопилот скупал всё подряд, а в провал — банкротился.
+ */
+function discretionReserve(state: GameState): number {
+  const rentYear = rentPerDay(state) * 365 * 2;
+  // недавняя годовая выручка продаж: сумма revenue последних релизов за ~52 недели
+  let rev = 0;
+  for (const h of state.history) if (state.week - h.releaseWeek <= 52) rev += h.revenue;
+  return Math.max(1000, Math.round(payroll(state) * 1.2 + rentYear), Math.round(rev));
 }
 
 /** Самый дорогой метод, который тянем (слой сильнее) — иначе null. */
@@ -303,21 +378,48 @@ function pickWeakest(state: GameState): Staff | null {
 /** AP-09: найм до вместимости офиса; увольнение — только под замену сильнее. */
 function hireAndFire(state: GameState, stats: PolicyStats, journal: PolicyAction[] | undefined, turnedDown: Set<string>): void {
   let capacity = state.seats ?? CONFIG.STAFF_SEATS_BASE; // PLAN-53: места покупаются
-  const method = pickHireMethod(state);
-  const reserve = hireReserve(state);
+  const reserve = hireFullReserve(state);
+  let method = pickHireMethod(state);
+
+  // Оплаченный поиск не выбрасываем каждый день: пока список свежий (кулдаун) или в нём ещё
+  // есть доступный кандидат — работаем с ним. Раньше метод прыгал «онлайн ↔ журнал» вслед за
+  // кассой, и каждая смена метода заново списывала цену поиска (главный сток кассы до найма).
+  const cur = state.activeSearch;
+  if (cur && cur.ids.length > 0 && state.officeLevel >= CONFIG.HIRE_METHODS[cur.method].office) {
+    const hasCandidate = pickBestCandidate(state, cur.method, turnedDown, reserve) !== null;
+    if (hasCandidate || state.week - cur.week < CONFIG.HIRE_SEARCH_COOLDOWN_DAYS) method = cur.method;
+  }
 
   // M7: сначала платный поиск (если списка этого метода ещё нет). Пустой поиск не оплачиваем:
   // смотрим, есть ли в слое кто-то по средствам (или открытый спец-сотрудник в Голливуде).
   if (method && (!state.activeSearch || state.activeSearch.method !== method || state.activeSearch.ids.length === 0)) {
+    const costOf = (d: { hireFee: number; salary: number }): number => CONFIG.HIRE_METHODS[method!].cost + d.hireFee + d.salary;
     const affordable = candidateBand(state, method).some((id) => {
       const d = STAFF.find((x) => x.id === id);
-      return !!d && state.money - (CONFIG.HIRE_METHODS[method].cost + d.hireFee) >= reserve + d.salary;
+      return !!d && state.money - costOf(d) >= reserve;
     });
     const mysteryId = unlockedMystery(state, method);
     const mysteryD = mysteryId ? STAFF.find((x) => x.id === mysteryId) : undefined;
-    const mysteryOk = !!mysteryD
-      && state.money - (CONFIG.HIRE_METHODS[method].cost + mysteryD.hireFee) >= reserve + mysteryD.salary;
+    const mysteryOk = !!mysteryD && state.money - costOf(mysteryD) >= reserve;
     if (!affordable && !mysteryOk) return;
+    // Полный офис: платим за поиск, только если в слое есть кто-то, кто реально ценнее слабейшего
+    // (замена под 1.2×) или есть деньги на расширение места. Иначе поиск — выброшенные деньги.
+    if (state.staff.length >= capacity && state.staff.length < 12) {
+      const weak = pickWeakest(state);
+      const weakScore = weak ? staffScore(state, weak.stats) : 0;
+      const band = candidateBand(state, method);
+      const stronger = band.some((id) => {
+        const d = STAFF.find((x) => x.id === id);
+        return !!d && staffScore(state, d.stats) >= weakScore * 1.2 && state.money - costOf(d) >= reserve;
+      });
+      const cheapest = [...band]
+        .map((id) => STAFF.find((x) => x.id === id))
+        .filter((d): d is NonNullable<typeof d> => !!d)
+        .sort((a, b) => a.hireFee + a.salary - (b.hireFee + b.salary))[0];
+      const seatOk = !!cheapest
+        && state.money - nextSeatPrice(state) - costOf(cheapest) >= reserve + CONFIG.SEAT_PRICE_BASE * 3;
+      if (!stronger && !seatOk) return;
+    }
     const sres = searchAction(state, method);
     if (!sres.ok) return;
     journal?.push({ type: 'search', method });
@@ -364,8 +466,10 @@ function hireAndFire(state: GameState, stats: PolicyStats, journal: PolicyAction
 function buyLicenseSafe(state: GameState, consoleId: string): boolean {
   const c = CONSOLES.find((x) => x.id === consoleId);
   const cs = state.consoles[consoleId];
-  if (!c || !cs || cs.licensed || state.money < c.licenseCost) return false;
-  state.money -= c.licenseCost;
+  if (!c || !cs || cs.licensed) return false;
+  const price = licensePrice(c.licenseCost, state.year); // PLAN-57
+  if (state.money < price) return false;
+  state.money -= price;
   cs.licensed = true;
   return true;
 }
@@ -379,7 +483,8 @@ function buyBoosterForAutopilot(state: GameState, journal?: PolicyAction[]): voi
   const options: Array<{ type: string; price: number; target: string }> = [];
   for (const type of CONFIG.BOOSTER_TYPES) {
     const price = boosterPrice(state, type);
-    if (price === null || state.money < price + 1000) continue; // резерв 1000K на жизнь
+    // PLAN-57: резерв — годовой фонд зарплат, а не фиксированные 1000K
+    if (price === null || state.money < price + discretionReserve(state)) continue;
     const target = boosterTarget(state, type);
     if (target) options.push({ type, price, target });
   }
@@ -441,10 +546,8 @@ export function pickBestCombo(
         if (grade === 'C') continue; // «Nothing» не интересен
         const genreLevel = state.genreLevels[g.id] ?? 0;
         const typeLevel = state.typeLevels[t.id] ?? 0;
-        const cost =
-          (g.costWan * 0.1 * (1 + 0.5 * genreLevel) + CONFIG.TYPE_COST_DEFAULT * (1 + 0.3 * typeLevel)) *
-          consoleData.costMult *
-          CONFIG.MODE.normal.cost;
+        // PLAN-57: та же формула, что projectCost (с DEV_COST_SCALE и ростом по году)
+        const cost = projectCost(g.costWan, genreLevel, typeLevel, consoleData.costMult, 'normal', state.year);
         if (cost > state.money) continue; // игрок тратит всё, но не больше, чем есть
         const cand: ComboCandidate = { genreId: g.id, typeId: t.id, grade, cost };
         if (!best) best = cand;
@@ -462,8 +565,7 @@ export function pickBestCombo(
         for (const t of unlockedTypes) {
           const grade = comboGrade(g.id, t.id);
           if (grade === 'C') continue;
-          const cost =
-            (g.costWan * 0.1 + CONFIG.TYPE_COST_DEFAULT) * consoleData.costMult * CONFIG.MODE.normal.cost;
+          const cost = projectCost(g.costWan, 0, 0, consoleData.costMult, 'normal', state.year);
           if (cost > state.money) continue;
           const cand: ComboCandidate = { genreId: g.id, typeId: t.id, grade, cost };
           if (!best || gradeRank[cand.grade as keyof typeof gradeRank]! < gradeRank[best.grade as keyof typeof gradeRank]!) {
@@ -550,6 +652,80 @@ function bestConsoleFor(
   return list.find((c) => comboCostK(state, genreId, typeId, c.id, mode) <= state.money) ?? list[0]!;
 }
 
+/**
+ * PLAN-57: медиа-империя «разумного игрока».
+ * — мерч: свободный слот → лучшая доступная линия с бюджетом «нормально» на франшизе
+ *   с самым сильным брендом, если ожидаемый недельный доход покрывает старт за ~год;
+ * — паки карточек: по франшизе с линией карточек, когда кулдаун прошёл;
+ * — своя консоль: офис 3, есть хардвер-инженер, компоненты по средствам (с резервом).
+ */
+function mediaEmpire(state: GameState, journal?: PolicyAction[]): void {
+  const map = state.franchises;
+  if (map) {
+    // франшизы ключуются comboKey(genre,type) — не именем
+    const list = Object.entries(map).sort((a, b) => b[1].brand - a[1].brand);
+    const reserve = discretionReserve(state);
+    // мерч
+    const free = merchSlots(state) - activeMerchLines(state);
+    if (free > 0) {
+      const lines = (Object.keys(CONFIG.MERCH_LINES) as (keyof typeof CONFIG.MERCH_LINES)[])
+        .filter((l) => merchLineUnlocked(state, l))
+        .sort((a, b) => CONFIG.MERCH_LINES[b].mult - CONFIG.MERCH_LINES[a].mult);
+      for (const [key, f] of list) {
+        if (f.merch) continue; // уже есть линия — toggleMerch остановил бы её
+        if (f.brand < CONFIG.MERCH_MIN_BRAND) continue;
+        for (const line of lines) {
+          const budget = 'norm' as const;
+          const cost = merchStartCost(line, budget);
+          if (state.money - cost < reserve) continue;
+          // окупаемость: недельный доход × 52 должны перекрывать старт хотя бы вдвое
+          if (merchWeeklyEst(state.fans, f.brand, line, budget) * 52 < cost * 2) continue;
+          const res = toggleMerch(state, key, line, budget);
+          if (res.ok) {
+            journal?.push({ type: 'merch', key, line });
+            break;
+          }
+        }
+        if (activeMerchLines(state) >= merchSlots(state)) break;
+      }
+    }
+    // паки карточек (только по франшизе с линией карточек; кулдаун — общий)
+    if (cardPackWait(state) === 0 && state.money - CONFIG.CARD_PACK_COST >= reserve) {
+      const cardsF = list.find(([, f]) => f.merch?.line === 'cards');
+      if (cardsF) {
+        const res = openCardPackAction(state, cardsF[0]);
+        if (res.ok) journal?.push({ type: 'cardpack', key: cardsF[0] });
+      }
+    }
+  }
+  // своя консоль
+  if (!state.ownConsole && state.officeLevel >= 3) {
+    const hw = state.staff.filter((s) => s.activeCareer === 'hw').length;
+    if (hw >= 1) {
+      const reserve = discretionReserve(state);
+      const cpus = OWN_CONSOLE_CPUS.filter((c) => c.hw <= hw);
+      const medias = OWN_CONSOLE_MEDIA.filter((m) => m.hw <= hw);
+      const best = (
+        (a: { cost: number }, b: { cost: number }) => b.cost - a.cost
+      );
+      let started = false;
+      for (const type of OWN_CONSOLE_TYPES) {
+        const cpu = [...cpus].sort(best)[0];
+        const media = [...medias].sort(best)[0];
+        if (!cpu || !media) continue;
+        const cost = type.cost + cpu.cost + media.cost;
+        if (state.money - cost < reserve * 2) continue;
+        const res = startOwnConsoleAction(state, 'Студийная консоль', type.id as 'console' | 'portable', cpu.id, media.id);
+        if (res.ok) {
+          journal?.push({ type: 'ownConsole' });
+          started = true;
+        }
+        if (started) break;
+      }
+    }
+  }
+}
+
 // ─── помощники для автопилота (server/autopilot.ts): стоимость комбо и готовый
 // стартовый ввод проекта — без мутаций состояния ───
 export function comboCostK(state: GameState, genreId: string, typeId: string, consoleId: string, mode: 'normal' | 'speed' | 'quality' | 'research' | 'budget' = 'normal'): number {
@@ -557,9 +733,9 @@ export function comboCostK(state: GameState, genreId: string, typeId: string, co
   const t = typeById(typeId);
   const c = CONSOLES.find((x) => x.id === consoleId);
   if (!g || !t || !c) return Infinity;
-  const genreLevel = state.genreLevels[genreId] ?? 0;
-  const typeLevel = state.typeLevels[typeId] ?? 0;
-  return (g.costWan * 0.1 * (1 + 0.5 * genreLevel) + CONFIG.TYPE_COST_DEFAULT * (1 + 0.3 * typeLevel)) * c.costMult * CONFIG.MODE[mode].cost;
+  // PLAN-57: та же формула, что projectCost (с DEV_COST_SCALE и ростом по году) —
+  // раньше здесь не было масштаба, и автопилот недооценивал стоимость проекта
+  return projectCost(g.costWan, state.genreLevels[genreId] ?? 0, state.typeLevels[typeId] ?? 0, c.costMult, mode, state.year);
 }
 
 /** Упор по умолчанию для фолбэка без LLM: доступность и полировка поровну, остаток —

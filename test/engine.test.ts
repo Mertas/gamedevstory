@@ -552,12 +552,16 @@ describe('M5: Gamedex (выставка в июле, офис 2+)', () => {
     g.officeLevel = 2;
     toJuly1(g);
     expect(g.pendingEvent?.type).toBe('gamedex');
+    // PLAN-57: с этого дня идёт аренда офиса (постоянный расход), поэтому «ничего не
+    // потрачено» проверяем по журналу Gamedex, а не по равенству кассы стартовой
+    const before = g.money;
     // 92..98: тики до 8 июля (w = 98 = GAMEDEX_DAY_END−1)
     for (let i = 0; i < 7; i++) tick(g);
     expect(g.pendingEvent).toBeNull();
     expect(g.gamedexHere).toBe(false);
     expect(g.gamedexFame).toBe(0);
-    expect(g.money).toBe(newGame(1).money); // ничего не потрачено
+    expect(g.money).toBeLessThanOrEqual(before); // касса не выросла
+    expect(g.log.some((l) => l.text.includes('Gamedex: '))).toBe(false); // стенд не оплачен
   });
 
   it('известность Gamedex уходит на первый же следующий проект', () => {

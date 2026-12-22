@@ -231,12 +231,14 @@ describe('PLAN-52 M2: паки коллекционных карточек', () 
     const brandBefore = f.brand;
     expect(openCardPack(g, 'rpg|action', stubRng([0.9, 0.9, 0.9, 0.9, 0.9])).ok).toBe(true);
     expect(g.money).toBeCloseTo(moneyBefore - CONFIG.CARD_PACK_COST);
-    expect(g.fans).toBe(fansBefore + 5 * 120);
+    // PLAN-57: фанаты пака — от бренда франшизы (fansMin × (0.5 + brand/100)), не от фанбазы
+    const perCommon = Math.round(CONFIG.CARD_PACK_TABLE[2]!.fansMin * (0.5 + f.brand / 100));
+    expect(g.fans).toBe(fansBefore + 5 * perCommon);
     expect(f.brand).toBeCloseTo(brandBefore);
     expect(g.cards!.last!.cards).toHaveLength(CONFIG.CARD_PACK_SIZE);
     expect(g.cards!.last!.cards.every((c) => c.rarity === 'common')).toBe(true);
     expect(g.cards!.last!.cards.every((c) => c.name.length > 0)).toBe(true); // на карте — игра серии
-    expect(g.cards!.last!.fansGained).toBe(5 * 120);
+    expect(g.cards!.last!.fansGained).toBe(5 * perCommon);
 
     // пока мини-окно не подтверждено, acked=false; кулдаун не даёт вскрыть следующий
     expect(g.cards!.last!.acked).toBe(false);
@@ -252,7 +254,10 @@ describe('PLAN-52 M2: паки коллекционных карточек', () 
     const fans2 = g.fans;
     const brand2 = f.brand;
     expect(openCardPack(g, 'rpg|action', stubRng([0.01, 0.9, 0.9, 0.9, 0.9])).ok).toBe(true);
-    expect(g.fans - fans2).toBe(1200 + 4 * 120); // легендарка: max(8% фанатов, 1200)
+    // бренд в паке растёт после пака (не внутри) — все 5 карт считаются от brand2
+    const perLegend = Math.round(CONFIG.CARD_PACK_TABLE[0]!.fansMin * (0.5 + brand2 / 100));
+    const perCommonAfter = Math.round(CONFIG.CARD_PACK_TABLE[2]!.fansMin * (0.5 + brand2 / 100));
+    expect(g.fans - fans2).toBe(perLegend + 4 * perCommonAfter); // легендарка: fansMin 1200 × бренд
     expect(f.brand).toBeCloseTo(Math.min(100, brand2 + CONFIG.CARD_PACK_TABLE[0]!.brand));
     expect(g.cards!.last!.cards.some((c) => c.rarity === 'legend')).toBe(true);
   });
