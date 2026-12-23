@@ -82,8 +82,12 @@ export function trendHeadline(
   const rows = entries
     .map((e) => ({ e, v: popularityValue(e.base, e.id, year) }))
     .sort((a, b) => b.v - a.v || (a.e.id < b.e.id ? -1 : 1));
-  const hot = rows.slice(0, Math.min(hotN, rows.length)).map((r) => r.e.label);
+  // Нормализуем счётчики: slice(-0) — это slice(0), то есть «весь хвост», а не пустой
+  // список. При coldN=0 прежняя формула возвращала все холодные жанры вместо нуля.
+  const hotCount = Math.max(0, Math.min(Math.floor(hotN), rows.length));
+  const hot = rows.slice(0, hotCount).map((r) => r.e.label);
   const rest = rows.slice(hot.length);
-  const cold = rest.slice(-Math.min(coldN, rest.length)).map((r) => r.e.label);
+  const coldCount = Math.max(0, Math.min(Math.floor(coldN), rest.length));
+  const cold = rest.slice(rest.length - coldCount).map((r) => r.e.label);
   return { hot, cold };
 }

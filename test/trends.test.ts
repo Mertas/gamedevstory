@@ -122,6 +122,13 @@ describe('PLAN-58: формула тренда (shared/trends)', () => {
     const all = new Set([...h.hot, ...h.cold]);
     expect(all.size).toBe(5);
     expect(h.hot).toEqual(['Экшен-RPG', 'Сим-RPG', 'Симулятор']); // год 1: когорта 0 на пике
+    // нулевой лимит — пустой список, а не «весь хвост» (slice(-0) === slice(0))
+    const zero = trendHeadline(entries, 1, 3, 0);
+    expect(zero.hot).toHaveLength(3);
+    expect(zero.cold).toEqual([]);
+    const noHot = trendHeadline(entries, 1, 0, 2);
+    expect(noHot.hot).toEqual([]);
+    expect(noHot.cold).toHaveLength(2);
   });
 });
 
