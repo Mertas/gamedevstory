@@ -582,3 +582,57 @@ it('аудит (05-P2-2): у каждого флага и артефакта с�
   });
   expect(dead, 'мёртвые флаги/артефакты саги').toEqual([]);
 });
+
+it('редактура: S13 — любой принимающий ответ даёт коробку и картридж', () => {
+  const s13 = SAGA_NODES['S13']!;
+  // 0..3 — «принять/музей/копия/спросить»: коробка уходит к игроку, значит должны быть и флаг, и артефакт
+  for (const i of [0, 1, 2, 3]) {
+    const eff = JSON.stringify(s13.choices[i]!.effects ?? []);
+    expect(eff, `S13#${i} (${s13.choices[i]!.label})`).toContain('коробка у вас');
+    expect(eff, `S13#${i} (${s13.choices[i]!.label})`).toContain('настоящий картридж');
+  }
+  // 4 — «Отказаться»: коробку не дают сразу, она приходит через S13c
+  expect(s13.choices[4]!.to).toBe('S13c');
+  for (const c of SAGA_NODES['S13c']!.choices) {
+    expect(JSON.stringify(c.effects ?? '')).toContain('настоящий картридж');
+  }
+});
+
+it('редактура: S21 — полный кодекс не перекрывается дефолтным слотом', () => {
+  const g = withRelease();
+  tickSaga(g);
+  const s21 = SAGA_NODES['S21']!;
+  g.saga!.flags = ['кодекс полный'];
+  expect(sagaResolveText('{s21code}', s21, g)).toContain('Кодекс дописан');
+  g.saga!.flags = ['кодекс неполный'];
+  expect(sagaResolveText('{s21code}', s21, g)).toContain('Шесть правил успел');
+  g.saga!.flags = [];
+  expect(sagaResolveText('{s21code}', s21, g)).toContain('Я всё успел.');
+});
+
+it('редактура: S1a — у трёх выборов разные итоги, а не один общий', () => {
+  const results = SAGA_NODES['S1a']!.choices.map((c) => c.result);
+  expect(results.every(Boolean)).toBe(true);
+  expect(new Set(results).size).toBe(3);
+  expect(results[0]).toContain('Ролик уходит в сеть');
+  expect(results[1]).toContain('остаётся в студии');
+  expect(results[2]).toContain('двумя сотнями ответов');
+});
+
+it('редактура: i2 — «Открытый архив» только при научном пути', () => {
+  const g = withRelease();
+  tickSaga(g);
+  const i2 = SAGA_NODES['i2']!;
+  g.saga!.flags = ['картридж: сейф (знает интернет)'];
+  expect(sagaResolveText('{cart}', i2, g)).toContain('на виду у всего интернета');
+  g.saga!.flags.push('научный путь');
+  expect(sagaResolveText('{cart}', i2, g)).toContain('витрине „Открытого архива');
+});
+
+it('редактура: S23 — родовая пара в культурной вставке не перевёрнута', () => {
+  const g = withRelease();
+  tickSaga(g);
+  g.saga!.roles['Юрист'] = { staffId: 'test', name: 'Анна', gender: 'F' };
+  const ins = SAGA_NODES['S23']!.inserts!.find((x) => x.text.includes('культурной историей'))!;
+  expect(sagaResolveText(ins.text, SAGA_NODES['S23'], g)).toContain('Я считала.');
+});
