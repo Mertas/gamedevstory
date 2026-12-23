@@ -17,6 +17,7 @@ import { buildDecisionPrompt, parseDecision } from './chatgen';
 import type { ChatThread } from './game';
 import type { LlmFn } from './giga';
 import { hasTraining, score100 } from '../shared/rules';
+import { trendHeadline } from '../shared/trends';
 
 /** AP-08: в затишье команда перекидывается репликой не чаще этого интервала (реальное время, мс). */
 const IDLE_CHAT_MS = 90_000;
@@ -90,6 +91,8 @@ export function buildDecisionContext(state: GameState): {
   history?: string;
   /** 16: прошлый проект (жанр/тип/режим) — команда помнит, о чём говорила */
   lastProject?: string;
+  /** PLAN-58: что сейчас в моде на рынке (открытые жанры с градацией и стрелкой тренда) */
+  trend?: string;
 } {
   const unlockedGenres = GENRES.filter((g) => {
     if (g.unlockJob && g.unlockLevel) {
@@ -128,6 +131,14 @@ export function buildDecisionContext(state: GameState): {
         .map((l) => `${l.sentiment === 'love' ? 'восторг' : l.sentiment === 'hate' ? 'разгром' : 'нейтрально'} — «${l.gameName}»`)
         .join('; ')
     : undefined;
+  // PLAN-58: мода на рынке — человеческими словами (без градаций и процентов: команда
+  // рассуждает как творческие люди, а не калькулятор)
+  const trend = (() => {
+    const entries = unlockedGenres.map((g) => ({ id: g.id, base: g.popularity, label: g.ru ?? g.name }));
+    const { hot, cold } = trendHeadline(entries, state.year, 3, 2);
+    if (hot.length === 0) return undefined;
+    return `сейчас в моде: ${hot.join(', ')}${cold.length ? `; остыли: ${cold.join(', ')}` : ''}`;
+  })();
   return {
     team: state.staff.map((s) => {
       const persona = s.persona ?? STAFF.find((d) => d.id === s.id)?.persona;
@@ -144,6 +155,7 @@ export function buildDecisionContext(state: GameState): {
     fans,
     history: historyLine || undefined,
     lastProject: lastProjectLine,
+    trend,
   };
 }
 

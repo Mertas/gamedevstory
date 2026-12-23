@@ -14,6 +14,7 @@ import type {
 } from '../types';
 import { DIRECTION_WEIGHTS, EMPTY_STATS } from '../types';
 import { comboGradeFrom, consoleReleased as consoleAvailable, isUnlocked, score100 } from '../../shared/rules';
+import { popularityGrade } from '../../shared/trends';
 import { ownConsoleMult } from '../../shared/consoles';
 import { busyStaffIds } from './staff';
 import { cappedStats, effectiveStats, type StatBlock } from './hierarchy';
@@ -426,7 +427,8 @@ export function releaseGame(state: GameState, rng: Rng, _name?: string): ActionR
     // PLAN-30: продажи считаются от старой шкалы рецензий (12–40) — приводим /100 обратно
     score: total / 2.5,
     combo: game.comboGrade,
-    pop: genre.popularity,
+    // PLAN-58: популярность жанра в ЭТОМ году (дрейф от базовой градации), а не константа
+    pop: popularityGrade(genre.popularity, genre.id, state.year),
     fans: state.fans,
     // известность/хайп накоплены за разработку: бустеры (+2), успешный буст (+10),
     // реклама (+5 за кампанию) — реально влияют на продажи через hypeMult

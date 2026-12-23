@@ -205,6 +205,15 @@ function popMult(grade: string): number {
   return CONFIG.POP_MULT[grade] ?? 1;
 }
 
+/**
+ * PLAN-58: награда (Гран-при, Второе место, Дизайн, Музыка) умножает ОСТАТОК продаж
+ * игры ×AWARD_SALES_MULT навсегда (plan/05 §3.1, plan/09 §5). До этого награды давали
+ * только денежный приз и не влияли на продажи.
+ */
+export function awardSalesMult(awarded: boolean): number {
+  return awarded ? CONFIG.AWARD_SALES_MULT : 1;
+}
+
 export function fanMult(fans: number): number {
   // аудит: отрицательные/NaN фанаты давали NaN в продажах — считаем от неотрицательного числа
   const f = Number.isFinite(fans) ? Math.max(0, fans) : 0;

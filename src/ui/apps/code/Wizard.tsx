@@ -16,6 +16,7 @@ import {
 import { useProfile } from '../../profile';
 import { MODES, ROLE_LABELS } from './shared';
 import { fmtK, fmtK1 } from '../../../shared/nums';
+import { popularityGrade, popularityTrend, TREND_ARROW } from '../../../shared/trends';
 
 const DIRECTION_AXES: { id: DirectionAxis; label: string }[] = DIRECTION_ORDER.map((id) => ({
   id, label: DIRECTION_LABELS[id],
@@ -278,16 +279,23 @@ export function ProjectWizard() {
                   Прошлый раз: <b>{genreById(meta, game.lastGenreId)?.ru ?? game.lastGenreId}</b> — попробуйте что-то новое!
                 </div>
               )}
-              <div className="w95-hint">Открытые жанры ({genres.length}/{meta.genres.length}); остальные — за уровни сотрудников.</div>
+              <div className="w95-hint">
+                Открытые жанры ({genres.length}/{meta.genres.length}); остальные — за уровни сотрудников.
+                Популярность жанров меняется год от года: <b>в моде</b> — продажи выше, <b>остыл</b> — ниже.
+              </div>
               <div className="w95-field" style={{ maxHeight: 260, overflowY: 'auto' }}>
-                {genres.map((gg) => (
-                  <div key={gg.id} className="w95-li" style={{ padding: '1px 4px' }} onClick={() => setGenreId(gg.id)} data-autopilot={`wiz-genre-${gg.id}`}>
-                    <label className="w95-row">
-                      <input type="radio" checked={genreId === gg.id} onChange={() => setGenreId(gg.id)} />
-                      {gg.ru} <span className="w95-hint">(база {fmtK(gg.costWan / 10)})</span>
-                    </label>
-                  </div>
-                ))}
+                {genres.map((gg) => {
+                  const pop = popularityGrade(gg.popularity, gg.id, game.year);
+                  const arrow = TREND_ARROW[popularityTrend(gg.popularity, gg.id, game.year)];
+                  return (
+                    <div key={gg.id} className="w95-li" style={{ padding: '1px 4px' }} onClick={() => setGenreId(gg.id)} data-autopilot={`wiz-genre-${gg.id}`}>
+                      <label className="w95-row">
+                        <input type="radio" checked={genreId === gg.id} onChange={() => setGenreId(gg.id)} />
+                        {gg.ru} <span className="w95-hint">(спрос {pop} {arrow} · база {fmtK(gg.costWan / 10)})</span>
+                      </label>
+                    </div>
+                  );
+                })}
               </div>
               {genres.length === 0 && (
                 <div className="w95-hint">Жанры ещё не открыты — прокачайте сотрудников (окно «Найм» → «⬆»).</div>
